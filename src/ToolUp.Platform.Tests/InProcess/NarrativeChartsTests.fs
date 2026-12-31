@@ -496,6 +496,57 @@ let tests =
                 Expect.equal (childrenOf "text" root |> List.map _.Value) [ "No chart data." ] (case + ": says so")
         }
 
+        test "a chart whose series was withheld says why in the marks' place" {
+            let cited =
+                propsOf (NarrativeFromData.chart NarrativeFromData.Bar (Some "Revenue") series)
+                |> Map.add NarrativeFacts.FactRefsProp "f1"
+
+            match NarrativeFacts.redactElement (Map.ofList [ "f1", "Internal" ]) (Component("chart", cited)) with
+            | Component("chart", props) ->
+                let marker = NarrativeFacts.notDisclosableMarker "Internal"
+
+                Expect.equal
+                    (norm (RenderView.AsString.htmlNode (NarrativeCharts.renderChart props)))
+                    $"<figure class=\"tu-chart tu-chart--empty\"><figcaption class=\"tu-chart__caption\">Revenue</figcaption>{marker}</figure>"
+                    "the page form: the title and the marker"
+
+                let root = svgRoot (Encoding.UTF8.GetBytes(NarrativeCharts.renderSvgDocument props))
+                Expect.equal (childrenOf "title" root |> List.map _.Value) [ "Revenue" ] "the document form: titled"
+                Expect.equal (childrenOf "text" root |> List.map _.Value) [ marker ] "and it says why"
+            | other -> failtestf "expected a chart, got %A" other
+        }
+
+        test "the props a redacted chart keeps are the grammar's kind and title" {
+            let spec: ChartArtifactSpec = {
+                Kind = "bar"
+                Title = Some "Revenue"
+                Points = [ { Label = "Jan"; Value = 10.0 } ]
+                Binding = {
+                    ArtifactKey = Some "result-1"
+                    DatasetVintage = Some "sales@4"
+                }
+            }
+
+            let whole = ChartArtifact.props spec |> Map.add NarrativeFacts.FactRefsProp "f1"
+
+            match NarrativeFacts.redactElement (Map.ofList [ "f1", "Internal" ]) (Component("chart", whole)) with
+            | Component(_, props) ->
+                Expect.equal
+                    props
+                    (ChartArtifact.props {
+                        spec with
+                            Points = []
+                            Binding = {
+                                ArtifactKey = None
+                                DatasetVintage = None
+                            }
+                     }
+                     |> Map.remove ChartArtifact.PointsProp
+                     |> Map.add NarrativeFacts.WithheldProp (NarrativeFacts.notDisclosableMarker "Internal"))
+                    "read from the grammar's own projection, so a renamed key fails here"
+            | other -> failtestf "expected a chart, got %A" other
+        }
+
         // ─── Values that are not finite ──────────────────────────────
 
         for kind, mark, drawn in [ "line", "<polyline", 1; "area", "<polygon", 1; "bar", "<rect", 3 ] do

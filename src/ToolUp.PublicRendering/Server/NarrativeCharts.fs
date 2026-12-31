@@ -34,17 +34,18 @@
 ///                        Labels must not contain `;` or `=`.
 ///
 /// A block may declare further props — the optional binding props
-/// (`"chart.artifactKey"` / `"chart.datasetVintage"`, Phase 649) are the
-/// shipped case. This renderer reads only the three keys above and draws
-/// nothing from the rest, deliberately: a binding is a claim a reader
-/// resolves, not a mark on the canvas, so declaring one leaves the SVG
-/// byte-identical.
+/// (`"chart.artifactKey"` / `"chart.datasetVintage"`) are the shipped
+/// case. This renderer reads the three keys above and, where there are no
+/// points, the `"withheld"` prop redaction leaves; it draws nothing from
+/// the rest, deliberately: a binding is a claim a reader resolves, not a
+/// mark on the canvas, so declaring one leaves the SVG byte-identical.
 namespace ToolUp.PublicRendering
 
 open System
 open System.Globalization
 open System.Xml
 open Giraffe.ViewEngine
+open ToolUp.Platform.Narrative
 
 module NarrativeCharts =
 
@@ -217,6 +218,11 @@ module NarrativeCharts =
     [<Literal>]
     let private NoData = "No chart data."
 
+    /// What stands where the marks would: why the series is withheld, for a
+    /// block redaction took it from.
+    let private emptyText (props: Map<string, string>) : string =
+        props.TryFind NarrativeFacts.WithheldProp |> Option.defaultValue NoData
+
     /// The kind, the title where there is one to show, and the points.
     let private readProps (props: Map<string, string>) : string * string option * (string * float) list =
         props.TryFind KeyKind |> Option.defaultValue "line",
@@ -225,7 +231,8 @@ module NarrativeCharts =
 
     /// The pure `props -> XmlNode` renderer registered for the `"chart"`
     /// component. Empty / malformed data degrades to a labelled
-    /// placeholder rather than a broken SVG.
+    /// placeholder rather than a broken SVG, and a withheld series to the
+    /// marker naming the policy.
     let renderChart (props: Map<string, string>) : XmlNode =
         let kind, title, points = readProps props
 
@@ -235,7 +242,7 @@ module NarrativeCharts =
             |> List.map (fun t -> tag "figcaption" [ _class "tu-chart__caption" ] [ encodedText t ])
 
         if List.isEmpty points then
-            figure [ _class "tu-chart tu-chart--empty" ] (titleNode @ [ encodedText NoData ])
+            figure [ _class "tu-chart tu-chart--empty" ] (titleNode @ [ encodedText (emptyText props) ])
         else
             let svg =
                 tag
@@ -277,7 +284,8 @@ module NarrativeCharts =
     ///     colour itself, to black.
     ///
     /// Empty or malformed data gives an SVG document that says there is no
-    /// chart data. The result is an SVG document for every prop bag.
+    /// chart data, or why the series is withheld. The result is an SVG
+    /// document for every prop bag.
     ///
     /// It returns text and not a node so that it cannot be registered as a
     /// page component: `renderChart` is the page's form.
@@ -297,7 +305,7 @@ module NarrativeCharts =
                         attr "font-family" "sans-serif"
                         attr "font-size" "12"
                         attr "fill" "currentColor"
-                    ] [ encodedText NoData ]
+                    ] [ xmlText (emptyText props) ]
                 ]
             else
                 renderMarks kind points

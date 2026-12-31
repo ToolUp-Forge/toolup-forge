@@ -270,9 +270,10 @@ let staleFlags (supersededBy: Map<string, string option>) (document: NarrativeDo
 // result, so the model can explain *that* a value exists but is restricted
 // without ever seeing it. The span keeps its label and fact ref (ids are
 // content hashes, not values), so transitive citation stays intact. A chart
-// cannot keep a denied binding — it would draw the value — so the binding
-// is dropped from its `factRefs` and named in its `withheld` prop instead,
-// the chart and its other props unchanged.
+// holds its values in its props, and no point names the reference it came
+// from, so one denied reference withholds the whole series: the component
+// keeps the props that describe it, the references that were cleared, and a
+// `withheld` prop naming the policy, and no other prop.
 // Fact-companion-free like the rest of this module: `denied` maps opaque
 // fact ids to the policy ref that denied them.
 
@@ -347,9 +348,15 @@ let private mapElements (element: NarrativeElement -> NarrativeElement) (documen
             })
 }
 
+/// The props a component bound to a denied reference keeps: the chart
+/// grammar's kind and title. Every other prop goes, because a component's
+/// props are its author's to choose and any of them may hold a value.
+let internal describingProps = [ "chart.kind"; "chart.title" ]
+
 /// Redact one block element, recursing through every span-bearing and
-/// element-bearing case. A chart bound to a denied reference drops the
-/// binding and names it in its `withheld` prop.
+/// element-bearing case. A component bound to a denied reference keeps only
+/// its `describingProps`, the references that were cleared, and a `withheld`
+/// prop naming what was denied.
 let rec redactElement (denied: Map<string, string>) (element: NarrativeElement) : NarrativeElement =
     match element with
     | Component(name, props) ->
@@ -362,10 +369,12 @@ let rec redactElement (denied: Map<string, string>) (element: NarrativeElement) 
             match refused with
             | [] -> element
             | refused ->
+                let described = props |> Map.filter (fun key _ -> List.contains key describingProps)
+
                 let props =
                     match bound |> List.filter (denied.ContainsKey >> not) with
-                    | [] -> props.Remove FactRefsProp
-                    | kept -> props.Add(FactRefsProp, String.concat "," kept)
+                    | [] -> described
+                    | kept -> described.Add(FactRefsProp, String.concat "," kept)
 
                 Component(name, props.Add(WithheldProp, refused |> List.map notDisclosableMarker |> String.concat " "))
     | _ -> mapElementParts (redactSpan denied) (redactElement denied) element
@@ -1464,10 +1473,13 @@ module internal TransitiveStalenessKernel =
                 | refused ->
                     let kept = bound |> List.filter (fun r -> (assocLookup r denied).IsNone)
 
+                    let described =
+                        props |> List.filter (fun entry -> List.contains entry.Key describingProps)
+
                     let props1 =
                         match kept with
-                        | [] -> assocRemove FactRefsProp props
-                        | kept -> assocUpsert FactRefsProp (String.concat "," kept) props
+                        | [] -> described
+                        | kept -> assocUpsert FactRefsProp (String.concat "," kept) described
 
                     let withheldVal = refused |> List.map notDisclosableMarker |> String.concat " "
                     ElComponent(name, assocUpsert WithheldProp withheldVal props1)

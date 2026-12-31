@@ -462,8 +462,10 @@ let private buildComponentProps (seed: int) : Map<string, string> =
     let sep2 = joinDelim (seed + 2)
 
     let baseProps = [
-        "chartType", (if seed % 2 = 0 then "bar" else "line")
-        "title", sprintf "Panel %d" seed
+        "chart.kind", (if seed % 2 = 0 then "bar" else "line")
+        "chart.title", sprintf "Panel %d" seed
+        "chart.points", sprintf "Jan=%d;Feb=%d" seed (seed + 1)
+        "axis", "left"
     ]
 
     let withFactRefs =
@@ -1744,7 +1746,8 @@ let transitiveStalenessOracleTests =
                                                 Map.ofList [
                                                     NarrativeFacts.FactRefsProp,
                                                     "f-open,f-secret;session:sess-1:commit-secret"
-                                                    "title", "Margin by Region"
+                                                    "chart.title", "Margin by Region"
+                                                    "chart.points", "North=42.7"
                                                 ]
                                             )
                                         ]

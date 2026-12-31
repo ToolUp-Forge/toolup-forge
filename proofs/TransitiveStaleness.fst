@@ -512,6 +512,12 @@ type narrative_document = {
 let fact_refs_prop : string = "factRefs"
 let withheld_prop : string = "withheld"
 
+/// F#: `NarrativeFacts.describingProps`, as a predicate on a prop's key.
+let is_describing_key (key: string) : bool =
+  key = "chart.kind" || key = "chart.title"
+
+let is_describing_prop (e: prop_entry) : bool = is_describing_key e.prop_key
+
 /// F#: `NarrativeFacts.notDisclosableMarker`.
 let not_disclosable_marker (policy_ref: string) : string =
   "[not disclosable under policy " ^ policy_ref ^ "]"
@@ -814,9 +820,10 @@ let rec redact_element (denied: list prop_entry) (el: narrative_element)
        if Nil? refused then el
        else (
          let kept = filter_list (is_not_denied denied) bound in
+         let described = filter_list is_describing_prop props in
          let props1 =
-           if Nil? kept then assoc_remove fact_refs_prop props
-           else assoc_upsert fact_refs_prop (join_strings "," kept) props
+           if Nil? kept then described
+           else assoc_upsert fact_refs_prop (join_strings "," kept) described
          in
          let withheld_val = join_strings " " (map_list not_disclosable_marker refused) in
          ElComponent name (assoc_upsert withheld_prop withheld_val props1)
@@ -1316,33 +1323,44 @@ let rec all_denied_metrics_masked_sections (denied: list prop_entry) (secs: list
 let all_denied_metrics_masked (denied: list prop_entry) (doc: narrative_document) : bool =
   all_denied_metrics_masked_sections denied doc.ndoc_sections
 
-/// Check that every prop key in `keys_from` other than `"factRefs"` and
-/// `"withheld"` maps to the exact same value in `orig` and `red`.
-let rec non_binding_keys_agree (keys_from orig red: list prop_entry)
+/// Check that every describing prop key in `keys_from` maps to the exact same
+/// value in `orig` and `red`.
+let rec describing_keys_agree (keys_from orig red: list prop_entry)
   : Tot bool (decreases keys_from) =
   match keys_from with
   | [] -> true
   | e :: rest ->
-    (if e.prop_key = fact_refs_prop || e.prop_key = withheld_prop then true
-     else assoc_lookup e.prop_key red = assoc_lookup e.prop_key orig)
-    && non_binding_keys_agree rest orig red
+    (if is_describing_prop e then assoc_lookup e.prop_key red = assoc_lookup e.prop_key orig
+     else true)
+    && describing_keys_agree rest orig red
 
-let component_props_shape_preserved (denied orig_props red_props: list prop_entry) : bool =
-  non_binding_keys_agree orig_props orig_props red_props &&
-  non_binding_keys_agree red_props orig_props red_props &&
-  (match assoc_lookup fact_refs_prop orig_props with
-   | ONone -> red_props = orig_props
-   | OSome raw_val ->
-     let bound = component_references raw_val in
-     let refused = dedup_strings (choose_list (lookup_denied_policy denied) bound) in
-     if Nil? refused then red_props = orig_props
-     else (
-       let kept = filter_list (is_not_denied denied) bound in
-       let expected_withheld = join_strings " " (map_list not_disclosable_marker refused) in
-       assoc_lookup withheld_prop red_props = OSome expected_withheld &&
-       (if Nil? kept then assoc_lookup fact_refs_prop red_props = ONone
-        else assoc_lookup fact_refs_prop red_props = OSome (join_strings "," kept))
-     ))
+/// The only props a `Component` bound to a denied reference may still carry:
+/// the describing ones, its cleared `"factRefs"` and `"withheld"`.
+let is_withheld_component_prop (e: prop_entry) : bool =
+  is_describing_prop e || e.prop_key = fact_refs_prop || e.prop_key = withheld_prop
+
+/// What redaction leaves of a `Component`'s props. With no denied reference
+/// among its bindings they are unchanged. With one, nothing outside
+/// `is_withheld_component_prop` survives, so no prop that could hold a plotted
+/// value does; the describing props keep their values, `"factRefs"` holds
+/// exactly the cleared references and `"withheld"` names each policy.
+let component_props_redacted (denied orig_props red_props: list prop_entry) : bool =
+  match assoc_lookup fact_refs_prop orig_props with
+  | ONone -> red_props = orig_props
+  | OSome raw_val ->
+    let bound = component_references raw_val in
+    let refused = dedup_strings (choose_list (lookup_denied_policy denied) bound) in
+    if Nil? refused then red_props = orig_props
+    else (
+      let kept = filter_list (is_not_denied denied) bound in
+      let expected_withheld = join_strings " " (map_list not_disclosable_marker refused) in
+      forall_list is_withheld_component_prop red_props &&
+      describing_keys_agree orig_props orig_props red_props &&
+      describing_keys_agree red_props orig_props red_props &&
+      assoc_lookup withheld_prop red_props = OSome expected_withheld &&
+      (if Nil? kept then assoc_lookup fact_refs_prop red_props = ONone
+       else assoc_lookup fact_refs_prop red_props = OSome (join_strings "," kept))
+    )
 
 /// Exact structural shape correspondence across all 8 `InlineSpan` cases and
 /// all 18 `NarrativeElement` cases.
@@ -1417,7 +1435,7 @@ let rec same_element_shape (denied: list prop_entry) (orig red: narrative_elemen
   | ElCard h1 im1 b1, ElCard h2 im2 b2 -> h1 = h2 && im1 = im2 && same_elements_shape denied b1 b2
   | ElAccordion p1, ElAccordion p2 -> same_panels_shape denied p1 p2
   | ElTabs p1, ElTabs p2 -> same_panels_shape denied p1 p2
-  | ElComponent n1 pr1, ElComponent n2 pr2 -> n1 = n2 && component_props_shape_preserved denied pr1 pr2
+  | ElComponent n1 pr1, ElComponent n2 pr2 -> n1 = n2 && component_props_redacted denied pr1 pr2
   | _, _ -> false
 
 and same_elements_shape (denied: list prop_entry) (orig red: list narrative_element)
@@ -2410,12 +2428,6 @@ private let rec component_references_join_roundtrip (kept: list string)
     component_references_join_roundtrip rest
 #pop-options
 
-private let rec assoc_lookup_remove_same (k: string) (entries: list prop_entry)
-  : Lemma (ensures assoc_lookup k (assoc_remove k entries) == ONone) (decreases entries) =
-  match entries with
-  | [] -> ()
-  | e :: rest -> assoc_lookup_remove_same k rest
-
 private let rec assoc_lookup_remove_other (k1 k2: string) (entries: list prop_entry)
   : Lemma
       (requires k1 <> k2)
@@ -2613,21 +2625,61 @@ private let rec redact_table_rows_properties
       (unmasked_refs_in_table_rows denied (redact_table_rows denied rest));
     forall_append (is_not_denied denied) (fact_refs_in_span_rows r) (fact_refs_in_table_rows rest)
 
-private let rec prove_non_binding_keys_agree
+private let rec prove_describing_keys_agree
   (keys_from orig red: list prop_entry)
   (h: (k: string) ->
       Lemma
-        (requires k <> fact_refs_prop /\ k <> withheld_prop)
+        (requires is_describing_key k == true)
         (ensures assoc_lookup k red == assoc_lookup k orig))
   : Lemma
-      (ensures non_binding_keys_agree keys_from orig red == true)
+      (ensures describing_keys_agree keys_from orig red == true)
       (decreases keys_from) =
   match keys_from with
   | [] -> ()
   | e :: rest ->
-    if e.prop_key = fact_refs_prop || e.prop_key = withheld_prop then ()
-    else h e.prop_key;
-    prove_non_binding_keys_agree rest orig red h
+    if is_describing_prop e then h e.prop_key else ();
+    prove_describing_keys_agree rest orig red h
+
+private let rec lookup_in_described (k: string) (entries: list prop_entry)
+  : Lemma
+      (ensures
+        assoc_lookup k (filter_list is_describing_prop entries) ==
+          (if is_describing_key k then assoc_lookup k entries else ONone))
+      (decreases entries) =
+  match entries with
+  | [] -> ()
+  | _ :: rest -> lookup_in_described k rest
+
+private let rec described_props_are_withheld_component_props (entries: list prop_entry)
+  : Lemma
+      (ensures
+        forall_list is_withheld_component_prop (filter_list is_describing_prop entries) == true)
+      (decreases entries) =
+  match entries with
+  | [] -> ()
+  | _ :: rest -> described_props_are_withheld_component_props rest
+
+private let rec remove_keeps_withheld_component_props (k: string) (entries: list prop_entry)
+  : Lemma
+      (requires forall_list is_withheld_component_prop entries == true)
+      (ensures forall_list is_withheld_component_prop (assoc_remove k entries) == true)
+      (decreases entries) =
+  match entries with
+  | [] -> ()
+  | _ :: rest -> remove_keeps_withheld_component_props k rest
+
+private let rec upsert_keeps_withheld_component_props (k v: string) (entries: list prop_entry)
+  : Lemma
+      (requires
+        (k = fact_refs_prop || k = withheld_prop) /\
+        forall_list is_withheld_component_prop entries == true)
+      (ensures forall_list is_withheld_component_prop (assoc_upsert k v entries) == true)
+      (decreases entries) =
+  match entries with
+  | [] -> ()
+  | e :: rest ->
+    if e.prop_key = k then remove_keeps_withheld_component_props k rest
+    else upsert_keeps_withheld_component_props k v rest
 
 private let rec filter_append (#a: Type0) (pred: a -> bool) (xs ys: list a)
   : Lemma
@@ -2663,45 +2715,51 @@ private let redact_component_properties
          (forall_list (is_not_denied denied) (fact_refs_in_element el) == true ==> red == el))) =
   let el = ElComponent name props in
   match assoc_lookup fact_refs_prop props with
-  | ONone ->
-    prove_non_binding_keys_agree props props props (fun _ -> ())
+  | ONone -> ()
   | OSome raw_val ->
     let bound = component_references raw_val in
     let refused = dedup_strings (choose_list (lookup_denied_policy denied) bound) in
     if Nil? refused then (
       dedup_nil_implies_input_nil [] (choose_list (lookup_denied_policy denied) bound);
-      choose_denied_nil_implies_all_not_denied denied bound;
-      prove_non_binding_keys_agree props props props (fun _ -> ())
+      choose_denied_nil_implies_all_not_denied denied bound
     )
     else (
       if forall_list (is_not_denied denied) bound then
         choose_denied_nil_of_all_not_denied denied bound
       else ();
       let kept = filter_list (is_not_denied denied) bound in
+      let described = filter_list is_describing_prop props in
       let props1 =
-        if Nil? kept then assoc_remove fact_refs_prop props
-        else assoc_upsert fact_refs_prop (join_strings "," kept) props
+        if Nil? kept then described
+        else assoc_upsert fact_refs_prop (join_strings "," kept) described
       in
       let withheld_val = join_strings " " (map_list not_disclosable_marker refused) in
       let red_props = assoc_upsert withheld_prop withheld_val props1 in
       assert_norm (fact_refs_prop <> withheld_prop);
+      assert_norm (is_describing_key fact_refs_prop == false);
+      assert_norm (is_describing_key withheld_prop == false);
+      described_props_are_withheld_component_props props;
+      if Nil? kept then ()
+      else upsert_keeps_withheld_component_props fact_refs_prop (join_strings "," kept) described;
+      upsert_keeps_withheld_component_props withheld_prop withheld_val props1;
       assoc_lookup_upsert_same withheld_prop withheld_val props1;
       assoc_lookup_upsert_other fact_refs_prop withheld_prop withheld_val props1;
-      let preserve_other (k: string)
+      let preserve_describing (k: string)
         : Lemma
-            (requires k <> fact_refs_prop /\ k <> withheld_prop)
+            (requires is_describing_key k == true)
             (ensures assoc_lookup k red_props == assoc_lookup k props) =
+        lookup_in_described k props;
         assoc_lookup_upsert_other k withheld_prop withheld_val props1;
-        if Nil? kept then assoc_lookup_remove_other k fact_refs_prop props
-        else assoc_lookup_upsert_other k fact_refs_prop (join_strings "," kept) props
+        if Nil? kept then ()
+        else assoc_lookup_upsert_other k fact_refs_prop (join_strings "," kept) described
       in
-      prove_non_binding_keys_agree props props red_props preserve_other;
-      prove_non_binding_keys_agree red_props props red_props preserve_other;
+      prove_describing_keys_agree props props red_props preserve_describing;
+      prove_describing_keys_agree red_props props red_props preserve_describing;
       if Nil? kept then (
-        assoc_lookup_remove_same fact_refs_prop props
+        lookup_in_described fact_refs_prop props
       )
       else (
-        assoc_lookup_upsert_same fact_refs_prop (join_strings "," kept) props;
+        assoc_lookup_upsert_same fact_refs_prop (join_strings "," kept) described;
         split_comp_chars_all_clean (FStar.String.list_of_string raw_val);
         filter_preserves_clean (is_not_denied denied) bound;
         component_references_join_roundtrip kept;
@@ -3125,8 +3183,11 @@ private let rec dedup_citations_preserves_forall
 ///      `not_disclosable_marker policy_ref` while preserving its `label` and
 ///      opaque `OSome r` reference ID (`all_denied_metrics_masked denied red == true`).
 ///   4. Document metadata, sections, cards, accordions, tabs, tables, lists,
-///      callouts, blockquotes, media leaves, and non-binding `Component` props
-///      are preserved verbatim (`same_doc_shape denied doc red == true`).
+///      callouts, blockquotes, media leaves, and the props of every `Component`
+///      bound to no denied reference are preserved verbatim. A `Component`
+///      bound to one keeps its describing props, its cleared bindings and a
+///      `"withheld"` marker, and no other prop, so whatever values its props
+///      carried are gone (`same_doc_shape denied doc red == true`).
 ///   5. When zero cited references in `doc` are denied, `redact_denied_facts`
 ///      is the exact identity (`red == doc`).
 ///   6. A second redaction pass is strictly idempotent
@@ -3194,7 +3255,8 @@ let witness_f1_redact_doc : narrative_document =
                           ElComponent "bar-chart"
                             [
                               { prop_key = "factRefs"; prop_val = "f-open,f-secret" };
-                              { prop_key = "title"; prop_val = "Margin by Region" };
+                              { prop_key = "chart.title"; prop_val = "Margin by Region" };
+                              { prop_key = "chart.points"; prop_val = "North=42.7" };
                             ]
                         ]
                     ]
@@ -3216,8 +3278,9 @@ let witness_f1_denied : list prop_entry =
 /// `ElComponent` arm (`redact_denied_facts_omitting_component`) masks the inline
 /// `SpMetric` value `"42.7%"` yet leaks `"f-secret"` inside `component_refs_in_document`
 /// and `unmasked_refs_in_document`, whereas `redact_denied_facts` removes
-/// `"f-secret"` from the nested chart's `"factRefs"`, retains `"f-open"` and
-/// `"title"`, records `"withheld"`, and preserves the `Card` -> `Tabs` layout.
+/// `"f-secret"` from the nested chart's `"factRefs"` and drops its
+/// `"chart.points"`, retains `"f-open"` and `"chart.title"`, records
+/// `"withheld"`, and preserves the `Card` -> `Tabs` layout.
 let omitted_component_leaks_denied_binding_witness ()
   : Lemma
       (ensures

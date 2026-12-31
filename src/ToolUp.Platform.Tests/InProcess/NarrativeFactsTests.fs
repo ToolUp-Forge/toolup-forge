@@ -424,35 +424,47 @@ let tests =
                     "the facts, then the view points; one recorded without its prefix is still a view's"
             }
 
-            test "redaction drops a denied chart binding and names it withheld, keeping the chart" {
+            test "redaction drops a denied chart binding, and its series, and names it withheld" {
                 let doc =
                     docOf [
                         Card {
                             Heading = None
                             Image = None
-                            Body = [ Component("bar-chart", Map.ofList [ "factRefs", "f1,f2"; "title", "T" ]) ]
+                            Body = [
+                                Component(
+                                    "chart",
+                                    Map.ofList [
+                                        "factRefs", "f1,f2"
+                                        "chart.kind", "bar"
+                                        "chart.title", "T"
+                                        "chart.points", "Jan=4417;Feb=5528"
+                                        "chart.artifactKey", "result-1"
+                                    ]
+                                )
+                            ]
                         }
-                        Component("bar-chart", Map.ofList [ "factRefs", "f2" ])
+                        Component("gauge", Map.ofList [ "factRefs", "f2"; "value", "6639"; "caption", "up to 6639" ])
                     ]
 
                 let redacted =
                     NarrativeFacts.redactDeniedFacts (Map.ofList [ "f2", "Internal" ]) doc
 
                 match redacted.Sections.Head.Elements with
-                | [ Card {
-                             Body = [ Component("bar-chart", kept) ]
-                         }
-                    Component("bar-chart", emptied) ] ->
-                    Expect.equal kept.["factRefs"] "f1" "the permitted binding stays"
-                    Expect.equal kept.["title"] "T" "the chart's other props stay"
+                | [ Card { Body = [ Component("chart", kept) ] }; Component("gauge", emptied) ] ->
+                    Expect.equal
+                        kept
+                        (Map.ofList [
+                            "factRefs", "f1"
+                            "chart.kind", "bar"
+                            "chart.title", "T"
+                            NarrativeFacts.WithheldProp, NarrativeFacts.notDisclosableMarker "Internal"
+                        ])
+                        "the permitted binding and the chart's kind and title stay; the series goes, since no point says which reference it came from"
 
                     Expect.equal
-                        kept.[NarrativeFacts.WithheldProp]
-                        (NarrativeFacts.notDisclosableMarker "Internal")
-                        "the withheld binding is named by policy"
-
-                    Expect.isFalse (emptied.ContainsKey "factRefs") "a chart with no permitted binding binds nothing"
-                    Expect.isTrue (emptied.ContainsKey NarrativeFacts.WithheldProp) "and says why"
+                        emptied
+                        (Map.ofList [ NarrativeFacts.WithheldProp, NarrativeFacts.notDisclosableMarker "Internal" ])
+                        "a component whose props the platform does not know keeps none of them"
                 | other -> failtestf "the document's shape changed: %A" other
 
                 Expect.isEmpty

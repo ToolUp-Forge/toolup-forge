@@ -131,6 +131,39 @@ let private observe (figures: Figure list) (served: string) : Observation =
             |> List.sort
     }
 
+/// Everything a holder of `document` can read of it: its Markdown, which draws
+/// no chart, and each chart's props.
+let private inFull (document: NarrativeDocument) : string =
+    let charts =
+        ChartExportBundle.blocks document
+        |> List.collect (fun block -> Map.toList block.Props)
+        |> List.map (fun (key, value) -> $"{key}: {value}")
+
+    String.concat "\n" (NarrativeMarkdown.render document :: charts)
+
+/// A renderer handed the narrative itself, as the Word renderer is, that
+/// writes out everything it was handed.
+let private structuralRenderer: IReportRenderer =
+    { new IReportRenderer with
+        member _.SupportedFormats = [ TemplateFormat.Markdown ]
+        member _.Name = "InFull"
+
+        member _.Render(_, values) = async {
+            return
+                values
+                |> Map.toList
+                |> List.map (fun (_, value) ->
+                    match value with
+                    | NarrativeValue document -> inFull document
+                    | other -> failtestf "expected the narrative itself, got %A" other)
+                |> String.concat "\n"
+                |> Encoding.UTF8.GetBytes
+                |> Ok
+        }
+      interface IStructuralNarrativeRenderer with
+          member _.StructuralNarrativeFormats = [ TemplateFormat.Markdown ]
+    }
+
 // ─── The gate a reading composes ────────────────────────────────────
 
 /// The gate a deployment composed for a reading.
@@ -175,6 +208,8 @@ type private Reading = {
     /// What the deployment composes besides the gate: its translations, its
     /// locale resolver, the fact tier's lineage heads.
     Deployment: IServiceCollection -> unit
+    /// The renderers a report door composes.
+    Renderers: unit -> RendererRegistry.RendererRegistry
 }
 
 /// A reading of `document` in `storage` under `gate`, carrying no locale, by
@@ -185,6 +220,7 @@ let private readingOf (document: NarrativeDocument) (storage: StorageScope) (gat
     Gate = gate
     AcceptLanguage = None
     Deployment = ignore
+    Renderers = ReportingCompose.buildDefaultRegistry
 }
 
 let private scopeOf (reading: Reading) : ResolvedScope =
@@ -257,6 +293,14 @@ let private silentChannel =
 
 // ─── The doors ──────────────────────────────────────────────────────
 
+/// When what a door serves carries or draws a chart's series, rather than a
+/// line of text in the chart's place.
+type private ChartCarriage =
+    | Always
+    /// Only where the composed renderer takes the narrative itself.
+    | WithStructuralRenderer
+    | Never
+
 /// A read-time door: the surfaces its read judges at (the scheduled report's
 /// one run judges its file and its digest), whether its served text carries
 /// the "Withheld values" note, and the read, answering the served text and
@@ -268,13 +312,15 @@ type private Door = {
     /// Whether the door reads for a reader whose locale it holds; a scheduled
     /// run reads for none, in the deployment's default locale.
     ReadsLocale: bool
+    /// Whether what the door serves carries or draws a chart's series.
+    Charts: ChartCarriage
     Read: Reading -> Async<string * (string * string) list option>
 }
 
 /// The report API: a render of a template whose placeholder is the narrative.
 let private reportApi (reading: Reading) = async {
     let storeBlob: ReportApiHandler.StoreBlob = fun _ _ _ -> async.Return(Ok("blob", 1))
-    let registry = ReportingCompose.buildDefaultRegistry ()
+    let registry = reading.Renderers()
 
     let api =
         match reading.Gate with
@@ -366,7 +412,7 @@ let private scheduledRun (reading: Reading) = async {
         Subscriptions = subscriptions
         Producers = producers
         Templates = templates
-        Renderers = ReportingCompose.buildDefaultRegistry ()
+        Renderers = reading.Renderers()
         Artefacts = artefacts
         AddressBook = addressBook
         Sink = sink
@@ -448,11 +494,16 @@ let private scheduledRun (reading: Reading) = async {
         | other -> return failtestf "the run must succeed (%A), got %A" outcome other
 }
 
-/// The chart export bundle's disclosed document.
+/// The chart export bundle: its disclosed document, and every series it drew.
 let private exportBundle (reading: Reading) = async {
+    let drawn = ConcurrentQueue<string>()
+
     let renderer: ChartArtifactRenderer = {
         MediaType = "image/svg+xml"
-        Render = fun _ -> [||]
+        Render =
+            fun props ->
+                drawn.Enqueue $"drawn: %A{Map.toList props}"
+                [||]
     }
 
     let! bundle =
@@ -467,7 +518,7 @@ let private exportBundle (reading: Reading) = async {
                 reading.Document
         | None -> NarrativeExportBundle.create (readerWording reading) renderer reading.Document
 
-    return NarrativeMarkdown.render bundle.Document, None
+    return String.concat "\n" (inFull bundle.Document :: List.ofSeq drawn), None
 }
 
 /// A scheduler that records what it is asked to schedule.
@@ -532,8 +583,7 @@ let private reportingTool (deferred: bool) (reading: Reading) = async {
 
     let deps =
         let created =
-            ReportingAIToolDeps.create templates (ReportingCompose.buildDefaultRegistry ()) storeBlob (fun key v ->
-                $"/files/{key}?v={v}")
+            ReportingAIToolDeps.create templates (reading.Renderers()) storeBlob (fun key v -> $"/files/{key}?v={v}")
 
         if deferred then
             {
@@ -643,7 +693,7 @@ let private pageRead (byId: bool) (publishing: ResolvedScope option) (reading: R
     match outcome with
     | PublicationNarrative.Served(_, document, withheld) ->
         return
-            NarrativeMarkdown.render document,
+            inFull document,
             Some(
                 withheld
                 |> List.map (fun (reference, verdict) -> reference, CitationDisclosure.markerRef verdict)
@@ -697,6 +747,7 @@ let private doors: Door list = [
         Surfaces = [ FactExport ]
         CarriesNote = true
         ReadsLocale = true
+        Charts = WithStructuralRenderer
         Read = reportApi
     }
     {
@@ -704,6 +755,7 @@ let private doors: Door list = [
         Surfaces = [ FactExport; FactEmail ]
         CarriesNote = true
         ReadsLocale = false
+        Charts = WithStructuralRenderer
         Read =
             fun reading -> async {
                 let! file, _ = scheduledRun reading
@@ -715,6 +767,7 @@ let private doors: Door list = [
         Surfaces = [ FactExport; FactEmail ]
         CarriesNote = false
         ReadsLocale = false
+        Charts = Never
         Read =
             fun reading -> async {
                 let! _, email = scheduledRun reading
@@ -726,6 +779,7 @@ let private doors: Door list = [
         Surfaces = [ FactExport ]
         CarriesNote = true
         ReadsLocale = true
+        Charts = Always
         Read = exportBundle
     }
     {
@@ -733,6 +787,7 @@ let private doors: Door list = [
         Surfaces = [ FactExport ]
         CarriesNote = true
         ReadsLocale = true
+        Charts = WithStructuralRenderer
         Read = reportingTool false
     }
     {
@@ -740,6 +795,7 @@ let private doors: Door list = [
         Surfaces = [ FactExport ]
         CarriesNote = true
         ReadsLocale = true
+        Charts = WithStructuralRenderer
         Read = reportingTool true
     }
     {
@@ -747,6 +803,7 @@ let private doors: Door list = [
         Surfaces = [ FactNarrativePublication ]
         CarriesNote = true
         ReadsLocale = true
+        Charts = Always
         Read = fun reading -> pageRead false (Some(scopeOf reading)) reading
     }
     {
@@ -754,6 +811,7 @@ let private doors: Door list = [
         Surfaces = [ FactNarrativePublication ]
         CarriesNote = true
         ReadsLocale = true
+        Charts = Always
         Read = fun reading -> pageRead true (Some(scopeOf reading)) reading
     }
     {
@@ -761,6 +819,7 @@ let private doors: Door list = [
         Surfaces = [ FactToolResult ]
         CarriesNote = true
         ReadsLocale = true
+        Charts = Never
         Read = assistantRead "get_narrative" (sprintf """{"id":"%O"}""")
     }
     {
@@ -768,6 +827,7 @@ let private doors: Door list = [
         Surfaces = [ FactToolResult ]
         CarriesNote = true
         ReadsLocale = true
+        Charts = Never
         Read = assistantRead "get_narrative_section" (sprintf """{"id":"%O","sectionId":"s1"}""")
     }
 ]
@@ -980,6 +1040,106 @@ let private caseTests =
 
                 Expect.equal (typed |> Option.map List.sort) (Some observed.Named) "its typed entries say the same"
         }
+    ]
+
+// ─── Charts ─────────────────────────────────────────────────────────
+
+/// One chart drawing from a cleared and a restricted reference, one, nested in
+/// a card, from the restricted reference alone, and one from the cleared
+/// reference alone.
+let private charted: NarrativeDocument =
+    let chart (points: (string * float) list) (references: string list) =
+        match NarrativeFromData.chart NarrativeFromData.Line (Some "Revenue") points with
+        | Component(name, props) ->
+            Component(name, props.Add(NarrativeFacts.FactRefsProp, String.concat "," references))
+        | other -> failtestf "expected a chart, got %A" other
+
+    let document = narrativeOf mixed
+
+    {
+        document with
+            Sections =
+                document.Sections
+                |> List.map (fun section -> {
+                    section with
+                        Elements =
+                            section.Elements
+                            @ [
+                                chart [ "Jan", 4417.0; "Feb", 5528.0 ] [ factRef; viewRef ]
+                                Card {
+                                    Heading = None
+                                    Image = None
+                                    Body = [ chart [ "Mar", 6639.0 ] [ viewRef ] ]
+                                }
+                                chart [ "Apr", 7741.0 ] [ factRef ]
+                            ]
+                })
+    }
+
+let private chartTests =
+    testList "a chart" [
+        for name, structural in
+            [
+                "reports rendered from their text", false
+                "reports rendered from the narrative", true
+            ] do
+            test $"no value of a chart bound to a withheld reference leaves by any door ({name})" {
+                let renderers () =
+                    let registry = ReportingCompose.buildDefaultRegistry ()
+
+                    if structural then
+                        registry |> ReportingCompose.withRenderer structuralRenderer
+                    else
+                        registry
+
+                let carries (door: Door) =
+                    match door.Charts with
+                    | Always -> true
+                    | WithStructuralRenderer -> structural
+                    | Never -> false
+
+                let read (restricted: Map<string, string>) = [
+                    for door in doors do
+                        let served, _ =
+                            door.Read {
+                                readingOf charted presetScope (Some(preset restricted)) with
+                                    Renderers = renderers
+                            }
+                            |> Async.RunSynchronously
+
+                        door, plain served
+                ]
+
+                let withheld = read (Map.ofList [ viewRef, policy ])
+                Expect.equal withheld.Length DoorCount "every door was read"
+
+                let leaks = [
+                    for door, served in withheld do
+                        for value in [ "4417"; "5528"; "6639" ] do
+                            if served.Contains value then
+                                door.Name, value
+                ]
+
+                Expect.equal leaks [] "no door serves a withheld value"
+
+                // The falsifier: with every reference cleared, the doors that
+                // carry a chart do serve these values.
+                for door, served in read Map.empty do
+                    for value in [ "4417"; "5528"; "6639"; "7741" ] do
+                        Expect.equal
+                            (served.Contains value)
+                            (carries door)
+                            $"{door.Name}, every reference cleared, serves {value} only where it carries charts"
+
+                for door, served in withheld do
+                    if carries door then
+                        Expect.stringContains served "7741" $"{door.Name} still serves the cleared chart"
+
+                        Expect.stringContains
+                            served
+                            $"{NarrativeFacts.WithheldProp}: {NarrativeFacts.notDisclosableMarker policy}"
+                            $"{door.Name} serves the withheld charts with the marker"
+            }
     ]
 
 // ─── The real composed gate ─────────────────────────────────────────
@@ -1648,6 +1808,7 @@ let private wordingTests =
 let tests =
     testList "Every narrative door withholds and names alike" [
         caseTests
+        chartTests
         realGateTests
         nonVacuityTests
         wordingTests

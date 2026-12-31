@@ -1144,6 +1144,7 @@ section eliminates structurally.
 > (`FactDisclosureVerdict.NoDisclosureGateRef`, the one marker each of them
 > names). A page withholds the whole narrative and audits the withholding; a
 > digest and a rendered report replace each figure with the policy-naming marker,
+> a chart citing a withheld fact keeps none of its plotted values in any of them,
 > and a rendered report lists each withheld fact (id and policy, never the value)
 > in a "Withheld values" section. A background render's values are withheld
 > before they are queued, so its persisted payload carries no cited figure. A
@@ -1153,6 +1154,10 @@ section eliminates structurally.
 > **Evidence:**
 > `src/ToolUp.Platform.Core/Shared/Types/VectorKnowledgeTypes.fs`
 > (`FactDisclosureVerdict.NoDisclosureGateRef`) ·
+> `src/ToolUp.Platform.Core/Shared/NarrativeFacts.fs` (`redactElement`, what a
+> figure and a chart keep) ·
+> `src/ToolUp.Platform.Tests/InProcess/NarrativeDoorConsistencyTests.fs` (no
+> value of a withheld chart leaves by any door) ·
 > `src/ToolUp.PublicRendering/Server/PublicationReads.fs` (`PublicationRead.read`) ·
 > `src/ToolUp.Reporting.Server/ReportSubscriptionJobHandler.fs`
 > (`SubscriptionDigest`, the report file's render) ·

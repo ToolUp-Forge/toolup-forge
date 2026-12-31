@@ -108,9 +108,10 @@ renderings) and `redaction_complete_and_shape_preserving` (for any `denied` poli
 `unmasked_refs_in_document`, `component_refs_in_document`, or `extract_active_citations`, retains
 all non-denied `Component` `"factRefs"` bindings in exact order, masks every denied
 `InlineSpan.Metric` value to `[not disclosable under policy <ref>]` while keeping its label and
-opaque `Some r` provenance ID, preserves document containers and non-binding `Component` props
-verbatim, acts as the identity when zero cited references are denied, and is strictly idempotent on
-a second pass). Defect F1 (omitting `NarrativeElement.Component` traversal) is constructively
+opaque `Some r` provenance ID, preserves document containers and the props of every `Component`
+bound to no denied reference verbatim, leaves a `Component` bound to one only its kind, its title,
+its cleared bindings and a `"withheld"` marker, acts as the identity when zero cited references are
+denied, and is strictly idempotent on a second pass). Defect F1 (omitting `NarrativeElement.Component` traversal) is constructively
 refuted on both surfaces. Its ladder is
 [below](#the-claims-ladder--transitive-staleness-and-selective-redaction).
 
@@ -1230,16 +1231,19 @@ the pinned prover (`v2026.10.11`, Z3 `4.13.3`) with `--report_assumes error`, `-
   `"factRefs"` bindings in exact order (`component_references_join_roundtrip`), masks every denied
   `InlineSpan.Metric` value to `[not disclosable under policy <ref>]` while preserving its label
   and opaque `Some r` reference ID, preserves document metadata, sections, containers, media
-  leaves, and non-binding `Component` props verbatim (`same_doc_shape == true`), acts as the exact
-  identity when zero cited references are denied, and is strictly idempotent on a second pass.
+  leaves, and the props of every `Component` bound to no denied reference verbatim, leaves a
+  `Component` bound to one only its describing props (`"chart.kind"`, `"chart.title"`), its cleared
+  `"factRefs"` and a `"withheld"` marker, so no other prop survives whatever value it carried
+  (`component_props_redacted`, `same_doc_shape == true`), acts as the exact identity when zero
+  cited references are denied, and is strictly idempotent on a second pass.
   Defect F1 omitted-`Component` redaction is constructively refuted via
   `omitted_component_leaks_denied_binding_witness`.
 
-**Solver headroom (`--query_stats`, `--z3rlimit 60`, `--quake 3`, 3,537 goal checks).** Headline
+**Solver headroom (`--query_stats`, `--z3rlimit 60`, `--quake 3`, 3,594 goal checks).** Headline
 theorems: `staleness_iff_transitive_superseder` goal 2 used `0.200 / 60` (`0.33%`,
 **300× headroom**, `0.08 s`); `redaction_complete_and_shape_preserving` goal 19 used `0.019 / 60`
 (`0.03%`, **3,158× headroom**, `0.01 s`). Slowest supporting helper across the entire module:
-`redact_component_properties` goal 33 used `0.917 / 60` (`1.53%`, **65.4× headroom**, `0.45 s`).
+`redact_component_properties` goal 35 used `1.076 / 60` (`1.79%`, **55.8× headroom**, `0.14 s`).
 
 **Model parameters (explicit assumptions when instantiating the theorems):** Zero opaque function
 parameters — both `evaluate_citations` / `evaluate_document` and `redact_denied_facts` are pure
@@ -1276,14 +1280,15 @@ omitted-`Component` go-red mutants (one caught on staleness, one caught on redac
 ### Rung 4 — Not covered (policy exclusions)
 
 * **Free-text prose rewriting** — not covered. `redactDeniedFacts` masks structured
-  `InlineSpan.Metric` values and scrubs `Component` `"factRefs"` bindings; raw numbers typed inside
-  `InlineSpan.Text`, `Emphasis`, `Strong`, `Code`, or `CodeBlock` prose strings are governed by
+  `InlineSpan.Metric` values and strips a `Component` bound to a denied reference; raw numbers typed
+  inside `InlineSpan.Text`, `Emphasis`, `Strong`, `Code`, or `CodeBlock` prose strings are governed by
   commit-time authorship validation (`NarrativeFacts.validate`) and retrieval-time chunk
   suppression rather than post-hoc prose rewriting.
-* **Unstructured custom `Component` properties** — not covered. `Component` is the sanctioned
+* **Numbers in an uncited `Component`, or in a title** — not covered. `Component` is the sanctioned
   Fable-safe string-map extension seam; `NarrativeFacts` binds citations on `Component` exclusively
-  through `FactRefsProp` (`"factRefs"`) and records redactions on `WithheldProp` (`"withheld"`),
-  preserving non-binding presentation properties verbatim.
+  through `FactRefsProp` (`"factRefs"`), so a component that declares none is uncited content. One
+  bound to a denied reference keeps `"chart.title"`, which is prose like a heading, and no other prop
+  that could hold a value.
 * **External store SQL, blob I/O, and network transport** — not covered. `TransitiveStaleness.fst`
   proves pure DAG staleness evaluation and 18-element selective redaction over an assembled
   `CitationStalenessSnapshot` and `denied` policy map; database queries and blob reads inside

@@ -607,6 +607,65 @@ let tests =
                 "and the door's withheld-values section survived the structural projection as an ordinary section"
         }
 
+        test "a chart bound to a withheld fact puts none of its values in the Word document" {
+            let chart (points: string) (references: string) =
+                NarrativeElement.Component(
+                    "chart",
+                    Map [
+                        "chart.kind", "line"
+                        "chart.points", points
+                        NarrativeFacts.FactRefsProp, references
+                    ]
+                )
+
+            let document = {
+                structuredNarrative with
+                    Sections =
+                        structuredNarrative.Sections
+                        |> List.map (fun section -> {
+                            section with
+                                Elements = [
+                                    chart "Jan=4417;Feb=5528" "fact-open,fact-revenue"
+                                    chart "Mar=7741" "fact-open"
+                                ]
+                        })
+            }
+
+            let handed = ResizeArray<Map<string, string>>()
+
+            // One renderer prints a chart's props, the other is asked to draw it.
+            let drawing: ReportComponentRegistry =
+                fun _ props ->
+                    handed.Add props
+                    ComponentFallback
+
+            for renderer in
+                [
+                    DocxReportRenderer.create ()
+                    DocxReportRenderer.createWithComponents drawing
+                ] do
+                let api =
+                    apiOver
+                        renderer
+                        (Some(CitationDisclosure.ofFactGate (DenyingGate [ "fact-revenue", "policy/confidential" ])))
+
+                let text = allText (renderThroughApi api (Map [ "body", NarrativeValue document ]))
+
+                for value in [ "4417"; "5528" ] do
+                    Expect.isFalse (text.Contains value) $"the withheld value {value} is not in the document"
+
+                Expect.stringContains text "7741" "a chart whose references are cleared keeps its values"
+
+                Expect.stringContains
+                    text
+                    (NarrativeFacts.notDisclosableMarker "policy/confidential")
+                    "the withheld chart says why"
+
+            let drawn = handed |> Seq.collect Map.values |> String.concat "\n"
+            Expect.isFalse (drawn.Contains "4417") "nor is it handed to a renderer to draw"
+            Expect.stringContains drawn "7741" "as the cleared chart is"
+        }
+
         test "a renderer that declares no structural expansion still receives flattened text" {
             let flat = RecordingFlatRenderer()
             let api = apiOver flat None

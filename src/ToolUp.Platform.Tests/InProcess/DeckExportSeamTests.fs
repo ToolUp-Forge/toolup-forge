@@ -817,6 +817,88 @@ let bundleTests =
                 "and the keys index the DISCLOSED document, which is the one the bundle carries"
         }
 
+        test "a chart bound to a withheld reference carries and draws none of its values" {
+            // The bundle hands its caller the document and a picture of every
+            // chart in it, so a value is refused only when it is in neither. A
+            // point names no reference, so one refusal withholds the series.
+            let chartCiting (points: (string * float) list) (references: string) =
+                Component(
+                    "chart",
+                    propsOf (NarrativeFromData.chart NarrativeFromData.Line (Some "Revenue") points)
+                    |> Map.add NarrativeFacts.FactRefsProp references
+                )
+
+            let document =
+                documentOf [
+                    sectionOf "figures" [
+                        chartCiting [ "Jan", 4417.0; "Feb", 5528.0 ] "fact-open,fact-restricted"
+                        Card {
+                            Heading = None
+                            Image = None
+                            Body = [ chartCiting [ "Mar", 6639.0 ] "fact-restricted" ]
+                        }
+                        chartCiting [ "Apr", 7741.0 ] "fact-open"
+                    ]
+                ]
+
+            let drawn = ResizeArray<Map<string, string>>()
+
+            let renderer = {
+                svgRenderer with
+                    Render =
+                        fun props ->
+                            drawn.Add props
+                            svgRenderer.Render props
+            }
+
+            let gate =
+                RecordingGate(
+                    Map.ofList [
+                        "fact-restricted", FactNotDisclosable "restricted-policy"
+                        "fact-open", FactDisclosable
+                    ]
+                )
+
+            let bundle =
+                NarrativeExportBundle.createWithDisclosureGate
+                    defaultWording
+                    (ToolUp.Platform.Compose.CitationDisclosure.ofFactGate gate)
+                    "principal-650"
+                    renderer
+                    (TestScope.resolved "scope-650")
+                    document
+                |> Async.RunSynchronously
+
+            let carried =
+                ChartExportBundle.blocks bundle.Document
+                |> List.map _.Props
+                |> List.append (List.ofSeq drawn)
+                |> List.collect Map.toList
+                |> List.map (fun (key, value) -> $"{key}: {value}")
+                |> String.concat "\n"
+
+            for value in [ "4417"; "5528"; "6639" ] do
+                Expect.isFalse (carried.Contains value) $"the withheld value {value} is in no part of the bundle"
+
+            Expect.stringContains carried "7741" "a chart whose references are all cleared keeps its values"
+
+            Expect.equal
+                (bundle.Charts |> Map.toList |> List.map fst)
+                [ "chart:2" ]
+                "only the cleared chart is drawn, under the key of its place in the document"
+
+            Expect.equal
+                (bundle.Gaps |> List.map (fun gap -> gap.Key, gap.Refusal))
+                [ "chart:0", ChartBlockHasNoSeries; "chart:1", ChartBlockHasNoSeries ]
+                "each withheld chart is a named gap"
+
+            for block in ChartExportBundle.blocks bundle.Document |> List.truncate 2 do
+                Expect.equal
+                    (block.Props.TryFind NarrativeFacts.WithheldProp)
+                    (Some(NarrativeFacts.notDisclosableMarker "restricted-policy"))
+                    $"{block.Key} says why it has none"
+        }
+
         test "a gate that permits everything leaves the document unchanged" {
             // The falsifier for the case above — and GP 11 from the
             // disclosure side: a deployment whose facts are all

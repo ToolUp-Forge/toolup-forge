@@ -151,7 +151,7 @@ Both draw the same marks.
   `Metadata.Title`.
 - **No data.** An empty or malformed series, or one with no finite value,
   gives an SVG document that says "No chart data.", so the bytes always match
-  the media type.
+  the media type. One whose series was withheld names the policy instead.
 
 A composition that wires `renderChart` keeps its bytes and its hashes until
 it changes its own wiring. Changing it changes the hash of every chart
@@ -274,8 +274,12 @@ rather than reproducing it, and the pin for that is the surface the gate
 records: `FactExport`, the same one the render path checks at. A value
 this principal may not egress is redacted in the bundle's document exactly
 as it would be in a rendered report, and the withheld-values note travels
-with it. `NarrativeExportBundle.create`, the entry with no gate, runs the
-same door and withholds every citation under
+with it. A chart citing a withheld value keeps no series, so it is in
+neither the document nor a picture: its block is a `ChartBlockHasNoSeries`
+gap, and the block's `withheld` prop says why
+([the rule](grounded-narratives.md#one-withholding-rule-at-every-door)).
+`NarrativeExportBundle.create`, the entry with no gate, runs the same door
+and withholds every citation under
 `FactDisclosureVerdict.NoDisclosureGateRef`: with nothing to clear a
 citation, none leaves. A document citing nothing bundles exactly as
 `ChartExportBundle.ofDocument` bundles it, which stays the pure pairing for
@@ -290,7 +294,7 @@ block:
 
 | Refusal | Means |
 |---|---|
-| `ChartBlockHasNoSeries` | the block declares no usable series (`chart.points` absent, empty, or decoding to nothing). Deliberately stricter than the page grammar, which draws a "no data" placeholder — an export tier embedding a placeholder it did not ask for is worse off than one told the block is empty |
+| `ChartBlockHasNoSeries` | the block declares no usable series (`chart.points` absent, empty, or decoding to nothing), or its series was withheld. Deliberately stricter than the page grammar, which draws a "no data" placeholder — an export tier embedding a placeholder it did not ask for is worse off than one told the block is empty |
 | `ChartRendererFailed reason` | the composition-supplied renderer raised. The renderer belongs to the deployment, so its own message is carried rather than an invented one |
 
 Each gap carries the block's key, ordinal and section id, so it is

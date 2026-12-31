@@ -1238,6 +1238,12 @@ reader. Every other page points here.
 named, and the narrative is still served:
 
 - its value is replaced by the marker `[not disclosable under policy P]`;
+- a chart, or any other `Component`, whose `factRefs` names it loses its whole series, whatever else it cites: no
+  point says which reference it came from, so what was cleared cannot be told from what was not. The block stays in
+  its place with its kind and title (`chart.kind`, `chart.title`), the references that were cleared, and a `withheld`
+  prop holding the marker; every other prop goes, `chart.points` and a custom component's own props included. A page
+  shows the marker where the chart would be, and an export bundle names the block in its `Gaps`. An author who wants
+  part of a chart to survive a refusal draws one chart for each reference;
 - the "Withheld values" note appended to the narrative lists it, as `Fact <id> — computed, but not disclosable under
   policy P.` or `Citation <reference> — …` in English, worded in the reader's locale
   ([below](#the-notes-are-worded-in-the-readers-locale)), never with its value;

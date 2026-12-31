@@ -1672,14 +1672,14 @@
           "omitted_component_misses_staleness_witness",
           "citation_ref_parse_render_roundtrip"
         ],
-        "headroom": "staleness_iff_transitive_superseder goal 2 used 0.200/60 rlimit (0.33%, 300x headroom, 0.08s); slowest query across all 3,537 goal checks in TransitiveStaleness.fst under --quake 3: redact_component_properties goal 33 used 0.917/60 rlimit (1.53%, 65.4x headroom, 0.45s)",
+        "headroom": "staleness_iff_transitive_superseder goal 2 used 0.200/60 rlimit (0.33%, 300x headroom, 0.08s); slowest query across all 3,537 goal checks in TransitiveStaleness.fst under --quake 3: redact_component_properties goal 35 used 1.076/60 rlimit (1.79%, 55.8x headroom, 0.14s)",
         "premise": "pure over any citation_staleness_snapshot (facts, seven-kind derived_inputs, moved_views, superseded_knowledge), optional as_of_ticks cutoff, and citation_ref list or narrative_document"
       }
     },
     {
       "id": "transitive-staleness-redaction-complete-and-shape-preserving",
       "level": "proved",
-      "claim": "For any denied policy map and any narrative_document spanning all 18 NarrativeElement constructors (including recursively nested Card, Accordion, Tabs, and Component factRefs) and all 8 InlineSpan constructors (including nested Link -> Metric), redact_denied_facts leaves zero denied references in unmasked_refs_in_document, component_refs_in_document, or extract_active_citations, preserves all non-denied Component factRefs bindings in exact order (component_references_join_roundtrip), masks every denied InlineSpan.Metric value to [not disclosable under policy <ref>] while preserving its label and opaque Some r reference ID, preserves document metadata, sections, containers, media leaves, and non-binding Component props verbatim (same_doc_shape == true), acts as the exact identity when zero cited references are denied, and is strictly idempotent on a second pass. Defect F1 omitted-Component redaction is constructively refuted by omitted_component_leaks_denied_binding_witness.",
+      "claim": "For any denied policy map and any narrative_document spanning all 18 NarrativeElement constructors (including recursively nested Card, Accordion, Tabs, and Component factRefs) and all 8 InlineSpan constructors (including nested Link -> Metric), redact_denied_facts leaves zero denied references in unmasked_refs_in_document, component_refs_in_document, or extract_active_citations, preserves all non-denied Component factRefs bindings in exact order (component_references_join_roundtrip), masks every denied InlineSpan.Metric value to [not disclosable under policy <ref>] while preserving its label and opaque Some r reference ID, preserves document metadata, sections, containers, media leaves, and the props of every Component bound to no denied reference verbatim, leaves a Component bound to a denied reference only its describing props (chart.kind, chart.title), its cleared factRefs and a withheld marker, so no other prop survives whatever value it carried (component_props_redacted, same_doc_shape == true), acts as the exact identity when zero cited references are denied, and is strictly idempotent on a second pass. Defect F1 omitted-Component redaction is constructively refuted by omitted_component_leaks_denied_binding_witness.",
       "evidence": {
         "theorem": "redaction_complete_and_shape_preserving",
         "model": "proofs/TransitiveStaleness.fst",
@@ -1692,7 +1692,7 @@
           "redact_element_properties",
           "redact_component_properties"
         ],
-        "headroom": "redaction_complete_and_shape_preserving goal 19 used 0.019/60 rlimit (0.03%, 3158x headroom, 0.01s) and redact_component_properties goal 33 used 0.917/60 rlimit (1.53%, 65.4x headroom, 0.45s) under --quake 3"
+        "headroom": "redaction_complete_and_shape_preserving goal 19 used 0.019/60 rlimit (0.03%, 3158x headroom, 0.01s) and redact_component_properties goal 35 used 1.076/60 rlimit (1.79%, 55.8x headroom, 0.14s) under --quake 3"
       }
     },
     {
@@ -1752,16 +1752,16 @@
       "evidence": {
         "document": "proofs/README.md"
       },
-      "reason": "not covered: redactDeniedFacts masks structured InlineSpan.Metric values and filters Component factRefs bindings; free-text prose figures are governed by commit-time authorship validation (NarrativeFacts.validate) and retrieval-time chunk suppression rather than post-hoc prose rewriting"
+      "reason": "not covered: redactDeniedFacts masks structured InlineSpan.Metric values and strips a Component bound to a denied reference to its describing props; free-text prose figures are governed by commit-time authorship validation (NarrativeFacts.validate) and retrieval-time chunk suppression rather than post-hoc prose rewriting"
     },
     {
       "id": "transitive-staleness-unstructured-component-props-not-covered",
       "level": "policy",
-      "claim": "Arbitrary unparsed numbers or custom property keys outside NarrativeFacts.FactRefsProp (factRefs) and WithheldProp (withheld) on NarrativeElement.Component are not covered by TransitiveStaleness.fst.",
+      "claim": "Numbers in the props of a NarrativeElement.Component that cites no denied reference, and a number written into the title (chart.title) of one that does, are not covered by TransitiveStaleness.fst.",
       "evidence": {
         "document": "proofs/README.md"
       },
-      "reason": "not covered: Component is the sanctioned Fable-safe string-map extension seam, and NarrativeFacts binds citations on Component exclusively through FactRefsProp and records redactions on WithheldProp while preserving non-binding presentation properties verbatim"
+      "reason": "not covered: Component is the sanctioned Fable-safe string-map extension seam, and NarrativeFacts binds citations on Component exclusively through FactRefsProp: a component that declares no binding there is uncited content, and a title is prose like a heading, governed as free text is. A component bound to a denied reference keeps no other prop"
     },
     {
       "id": "transitive-staleness-external-store-io-not-covered",

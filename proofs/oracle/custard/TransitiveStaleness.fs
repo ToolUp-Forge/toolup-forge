@@ -259,6 +259,12 @@ let fact_refs_prop : string =
 let withheld_prop : string =
   "withheld"
 
+let is_describing_key (key : string) : bool =
+  ((key = "chart.kind") || (key = "chart.title"))
+
+let is_describing_prop (e : prop_entry) : bool =
+  (is_describing_key (e).prop_key)
+
 let not_disclosable_marker (policy_ref : string) : string =
   (Prims.strcat "[not disclosable under policy " (Prims.strcat policy_ref "]"))
 
@@ -663,11 +669,12 @@ and redact_element (denied : list<prop_entry>) (el : narrative_element) : narrat
                                                    true
                                                | tmp -> 
                                                    false) then el else (let kept = (filter_list (is_not_denied denied) bound) in
+                                                                        let described = (filter_list is_describing_prop props) in
                                                                         let props1 = (if (match kept with
                                                                                           | [] -> 
                                                                                               true
                                                                                           | tmp -> 
-                                                                                              false) then (assoc_remove fact_refs_prop props) else (assoc_upsert fact_refs_prop (join_strings "," kept) props)) in
+                                                                                              false) then described else (assoc_upsert fact_refs_prop (join_strings "," kept) described)) in
                                                                         let withheld_val = (join_strings " " (map_list not_disclosable_marker refused)) in
                                                                         (ElComponent (name, (assoc_upsert withheld_prop withheld_val props1))))))))
 
@@ -967,29 +974,29 @@ let rec all_denied_metrics_masked_sections (denied : list<prop_entry>) (secs : l
 let all_denied_metrics_masked (denied : list<prop_entry>) (doc : narrative_document) : bool =
   (all_denied_metrics_masked_sections denied (doc).ndoc_sections)
 
-let rec non_binding_keys_agree (keys_from : list<prop_entry>) (orig : list<prop_entry>) (red : list<prop_entry>) : bool =
+let rec describing_keys_agree (keys_from : list<prop_entry>) (orig : list<prop_entry>) (red : list<prop_entry>) : bool =
   (match keys_from with
    | [] -> true
-   | (e :: rest) -> ((if (((e).prop_key = fact_refs_prop) || ((e).prop_key = withheld_prop)) then true else ((assoc_lookup (e).prop_key red) = (assoc_lookup (e).prop_key orig))) && (non_binding_keys_agree rest orig red)))
+   | (e :: rest) -> ((if (is_describing_prop e) then ((assoc_lookup (e).prop_key red) = (assoc_lookup (e).prop_key orig)) else true) && (describing_keys_agree rest orig red)))
 
-let component_props_shape_preserved (denied : list<prop_entry>) (orig_props : list<prop_entry>) (red_props : list<prop_entry>) : bool =
-  (((non_binding_keys_agree orig_props orig_props red_props) && (non_binding_keys_agree red_props orig_props red_props)) && (match (assoc_lookup fact_refs_prop orig_props) with
-                                                                                                                             | ONone -> 
-                                                                                                                                 (red_props = orig_props)
-                                                                                                                             | (OSome (raw_val)) -> 
-                                                                                                                                 (let bound = (component_references raw_val) in
-                                                                                                                                  let refused = (dedup_strings (choose_list (lookup_denied_policy denied) bound)) in
-                                                                                                                                  (if (match refused with
-                                                                                                                                       | [] -> 
-                                                                                                                                           true
-                                                                                                                                       | tmp -> 
-                                                                                                                                           false) then (red_props = orig_props) else (let kept = (filter_list (is_not_denied denied) bound) in
-                                                                                                                                                                                      let expected_withheld = (join_strings " " (map_list not_disclosable_marker refused)) in
-                                                                                                                                                                                      (((assoc_lookup withheld_prop red_props) = (OSome (expected_withheld))) && (if (match kept with
-                                                                                                                                                                                                                                                                      | [] -> 
-                                                                                                                                                                                                                                                                          true
-                                                                                                                                                                                                                                                                      | tmp -> 
-                                                                                                                                                                                                                                                                          false) then ((assoc_lookup fact_refs_prop red_props) = ONone) else ((assoc_lookup fact_refs_prop red_props) = (OSome ((join_strings "," kept)))))))))))
+let is_withheld_component_prop (e : prop_entry) : bool =
+  (((is_describing_prop e) || ((e).prop_key = fact_refs_prop)) || ((e).prop_key = withheld_prop))
+
+let component_props_redacted (denied : list<prop_entry>) (orig_props : list<prop_entry>) (red_props : list<prop_entry>) : bool =
+  (match (assoc_lookup fact_refs_prop orig_props) with
+   | ONone -> (red_props = orig_props)
+   | (OSome (raw_val)) -> (let bound = (component_references raw_val) in
+                           let refused = (dedup_strings (choose_list (lookup_denied_policy denied) bound)) in
+                           (if (match refused with
+                                | [] -> true
+                                | tmp -> 
+                                    false) then (red_props = orig_props) else (let kept = (filter_list (is_not_denied denied) bound) in
+                                                                               let expected_withheld = (join_strings " " (map_list not_disclosable_marker refused)) in
+                                                                               (((((forall_list is_withheld_component_prop red_props) && (describing_keys_agree orig_props orig_props red_props)) && (describing_keys_agree red_props orig_props red_props)) && ((assoc_lookup withheld_prop red_props) = (OSome (expected_withheld)))) && (if (match kept with
+                                                                                                                                                                                                                                                                                                                                                | [] -> 
+                                                                                                                                                                                                                                                                                                                                                    true
+                                                                                                                                                                                                                                                                                                                                                | tmp -> 
+                                                                                                                                                                                                                                                                                                                                                    false) then ((assoc_lookup fact_refs_prop red_props) = ONone) else ((assoc_lookup fact_refs_prop red_props) = (OSome ((join_strings "," kept))))))))))
 
 let rec same_spans_shape (denied : list<prop_entry>) (orig : list<inline_span>) (red : list<inline_span>) : bool =
   (match (orig, red) with
@@ -1087,7 +1094,7 @@ and same_element_shape (denied : list<prop_entry>) (orig : narrative_element) (r
        (same_panels_shape denied p1 p2)
    | ((ElTabs (p1)), (ElTabs (p2))) -> (same_panels_shape denied p1 p2)
    | ((ElComponent (n1, pr1)), (ElComponent (n2, pr2))) -> 
-       ((n1 = n2) && (component_props_shape_preserved denied pr1 pr2))
+       ((n1 = n2) && (component_props_redacted denied pr1 pr2))
    | (tmp, tmp1) -> false)
 
 let rec same_sections_shape (denied : list<prop_entry>) (orig : list<narrative_section>) (red : list<narrative_section>) : bool =
