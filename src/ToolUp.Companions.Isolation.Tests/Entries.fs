@@ -70,7 +70,8 @@ type SleepingEntry() =
 
 /// Allocates and TOUCHES native memory in 32 MiB steps until killed or
 /// until a gigabyte is resident, then holds it. Native, not managed,
-/// so the GC heap limit cannot stop it — only the host's sampler can.
+/// so the GC heap limit cannot stop it: only the kernel's commit limit
+/// or the host's sampler can.
 type AllocatingEntry() =
     interface IIsolatedEntryPoint with
         member _.Invoke _ =
@@ -93,6 +94,44 @@ type AllocatingEntry() =
                 Marshal.FreeHGlobal block
 
             Ok [||]
+
+/// Asks for a gigabyte of native memory in one call and touches none of
+/// it. Its resident set never grows, so no sampler can see it: only a
+/// limit on commit refuses it.
+type UntouchedAllocationEntry() =
+    interface IIsolatedEntryPoint with
+        member _.Invoke _ =
+            Marshal.FreeHGlobal(Marshal.AllocHGlobal(1024 * 1024 * 1024))
+            Ok [||]
+
+module private ManagedHeap =
+    /// Hold 32 MiB arrays up to a gigabyte, which the worker's GC heap
+    /// limit refuses long before.
+    let fill () =
+        let held = List.init 32 (fun _ -> Array.zeroCreate<byte> (32 * 1024 * 1024))
+        held |> List.sumBy (fun block -> int block[0])
+
+/// Fills the managed heap on the thread the worker called it on.
+type ManagedAllocatingEntry() =
+    interface IIsolatedEntryPoint with
+        member _.Invoke _ = Ok [| byte (ManagedHeap.fill ()) |]
+
+/// Fills the managed heap on a thread of its own, where nothing catches
+/// the exception and the worker dies without answering.
+type ManagedAllocatingThreadEntry() =
+    interface IIsolatedEntryPoint with
+        member _.Invoke _ =
+            let thread = Thread(fun () -> ManagedHeap.fill () |> ignore)
+            thread.Start()
+            thread.Join()
+            Ok [||]
+
+/// Raises an `OutOfMemoryException` as the cause of another exception,
+/// with no memory pressure at all.
+type WrappedOutOfMemoryEntry() =
+    interface IIsolatedEntryPoint with
+        member _.Invoke _ =
+            raise (InvalidOperationException("the parse failed", OutOfMemoryException "refused"))
 
 /// Has no parameterless constructor, so the worker cannot instantiate
 /// it: the `Unresolvable` path.

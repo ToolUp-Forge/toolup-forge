@@ -40,6 +40,25 @@ module WorkerExitCode =
     [<Literal>]
     let Unresolvable = 65
 
+/// How the worker tells the host that it was refused memory. The host
+/// reads it as the memory cap only when it set one.
+[<RequireQualifiedAccess>]
+module internal WorkerMemoryRefusal =
+    /// The exit code of a worker whose entry point, or whose reading of
+    /// the request, ended in an `OutOfMemoryException`. An exit code and
+    /// not a message, because an entry point writes its own messages and
+    /// a worker that dies on another thread writes no frame.
+    [<Literal>]
+    let ExitCode = 66
+
+    /// Whether `ex` is, or was caused by, a refused allocation.
+    let rec isCauseOf (ex: exn) =
+        match ex with
+        | null -> false
+        | :? OutOfMemoryException -> true
+        | :? AggregateException as many -> many.InnerExceptions |> Seq.exists isCauseOf
+        | other -> isCauseOf other.InnerException
+
 /// The worker's main loop, factored so a test can run it over in-memory
 /// streams without a process.
 [<RequireQualifiedAccess>]
@@ -68,17 +87,24 @@ module IsolationWorker =
                 Error
                     $"entry point type '{entryType.FullName}' could not be constructed: {ex.GetType().Name}: {ex.Message}"
 
+    let private invokeWithExit (entry: IIsolatedEntryPoint) (request: IsolatedRequest) : WorkerResponse * int =
+        try
+            match entry.Invoke request with
+            | Ok bytes -> WorkerResponse.Answered bytes, WorkerExitCode.Answered
+            | Error message -> WorkerResponse.Rejected message, WorkerExitCode.Answered
+        with ex ->
+            WorkerResponse.Rejected $"{ex.GetType().Name}: {ex.Message}",
+            (if WorkerMemoryRefusal.isCauseOf ex then
+                 WorkerMemoryRefusal.ExitCode
+             else
+                 WorkerExitCode.Answered)
+
     /// Invoke an already-resolved entry point, translating its `Error`
     /// and any exception into a `Rejected` response. A native fault is
     /// not an exception and does not come back through here — it ends
     /// the process, which is the behaviour the host is built around.
     let invoke (entry: IIsolatedEntryPoint) (request: IsolatedRequest) : WorkerResponse =
-        try
-            match entry.Invoke request with
-            | Ok bytes -> WorkerResponse.Answered bytes
-            | Error message -> WorkerResponse.Rejected message
-        with ex ->
-            WorkerResponse.Rejected $"{ex.GetType().Name}: {ex.Message}"
+        invokeWithExit entry request |> fst
 
     /// Serve one request from `input`, answering on `output`. Returns
     /// the process exit code. Pure over the two streams apart from the
@@ -98,8 +124,9 @@ module IsolationWorker =
                 IsolationProtocol.writeResponse output (WorkerResponse.Unresolvable reason)
                 WorkerExitCode.Unresolvable
             | Ok entry ->
-                IsolationProtocol.writeResponse output (invoke entry request)
-                WorkerExitCode.Answered
+                let response, exitCode = invokeWithExit entry request
+                IsolationProtocol.writeResponse output response
+                exitCode
 
     /// The process entry: bind the pipe to the standard streams, move
     /// `Console.Out` aside, serve. Called from `Program.main` when the
@@ -111,4 +138,15 @@ module IsolationWorker =
         // where the host collects it as the crash diagnostic tail. The
         // response frame is the only thing that may reach stdout.
         Console.SetOut Console.Error
+
+        // An OutOfMemoryException nothing catches (a request larger than
+        // the heap limit, a thread the entry point started) would end the
+        // process with the runtime's generic crash code.
+        AppDomain.CurrentDomain.UnhandledException.Add(fun args ->
+            match args.ExceptionObject with
+            | :? exn as ex when WorkerMemoryRefusal.isCauseOf ex ->
+                Console.Error.WriteLine $"{ex.GetType().Name}: {ex.Message}"
+                exit WorkerMemoryRefusal.ExitCode
+            | _ -> ())
+
         serve input output

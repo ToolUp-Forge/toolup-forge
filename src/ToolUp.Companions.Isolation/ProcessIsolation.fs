@@ -227,8 +227,10 @@ module ProcessIsolation =
     // managed allocation is an `OutOfMemoryException`, which the worker
     // catches and answers as `Rejected`; a native `malloc` returns
     // NULL and the parser does whatever it does next. Either way the
-    // worker may answer, cleanly, before the host has read the port —
-    // so the port is consulted on EVERY exit path, and a cap hit
+    // worker may answer, cleanly, before the host has read the port, or
+    // even before the kernel has posted to it: the message is not
+    // synchronous with the refusal. So the port is read up to the
+    // worker's own exit message on EVERY exit path, and a cap hit
     // overrides whatever the worker said: the answer was produced by a
     // process the kernel had already refused, and is not evidence.
     //
@@ -256,6 +258,12 @@ module ProcessIsolation =
 
         [<Literal>]
         let JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000u
+
+        [<Literal>]
+        let JOB_OBJECT_MSG_EXIT_PROCESS = 7u
+
+        [<Literal>]
+        let JOB_OBJECT_MSG_ABNORMAL_EXIT_PROCESS = 8u
 
         [<Literal>]
         let JOB_OBJECT_MSG_PROCESS_MEMORY_LIMIT = 9u
@@ -358,35 +366,52 @@ module ProcessIsolation =
     /// `GCHeapHardLimit`.
     let kernelMemoryCapSupported = RuntimeInformation.IsOSPlatform OSPlatform.Windows
 
+    /// How long to wait for the job's next message once the worker has
+    /// exited. Reached only if the kernel never posts the exit message;
+    /// the wait then ends and the call is classified without it.
+    [<Literal>]
+    let private ExitMessageWaitMs = 5000u
+
     /// A Job Object around one worker, with its completion port.
-    type private JobObject(job: nativeint, port: nativeint, cap: int64 option) =
+    type private JobObject(job: nativeint, port: nativeint) =
+        let mutable workerId = 0n
         let mutable hit = false
+        let mutable workerExited = false
 
-        /// Whether the kernel has refused a commit against the cap —
-        /// sticky, because reading the port consumes the message.
+        /// Read messages until the port stays empty for `waitMs` or the
+        /// worker's exit message has been read. Both findings are kept,
+        /// because reading the port consumes the message.
+        let drain (waitMs: uint32) =
+            let mutable message = 0u
+            let mutable key = 0un
+            let mutable processId = 0n
+
+            while not workerExited
+                  && Kernel32.GetQueuedCompletionStatus(port, &message, &key, &processId, waitMs) do
+                match message with
+                | Kernel32.JOB_OBJECT_MSG_PROCESS_MEMORY_LIMIT
+                | Kernel32.JOB_OBJECT_MSG_JOB_MEMORY_LIMIT -> hit <- true
+                | Kernel32.JOB_OBJECT_MSG_EXIT_PROCESS
+                | Kernel32.JOB_OBJECT_MSG_ABNORMAL_EXIT_PROCESS when processId = workerId -> workerExited <- true
+                | _ -> ()
+
+        /// Whether the kernel is known, so far, to have refused a commit
+        /// against the cap. A `false` is provisional: the message can
+        /// arrive after the refusal the worker has already acted on.
         member _.MemoryLimitHit =
-            if hit then
-                true
-            else
-                let mutable bytes = 0u
-                let mutable key = 0un
-                let mutable overlapped = 0n
-                let mutable draining = true
+            if not hit then
+                drain 0u
 
-                while draining do
-                    if Kernel32.GetQueuedCompletionStatus(port, &bytes, &key, &overlapped, 0u) then
-                        if
-                            bytes = Kernel32.JOB_OBJECT_MSG_PROCESS_MEMORY_LIMIT
-                            || bytes = Kernel32.JOB_OBJECT_MSG_JOB_MEMORY_LIMIT
-                        then
-                            hit <- true
-                    else
-                        // A false return with no packet is the empty
-                        // queue; with one it is a failed packet, which a
-                        // job port never posts — either way, done.
-                        draining <- false
+            hit
 
-                hit
+        /// The settled answer, for a worker that has exited. The port is
+        /// a queue and the worker's exit is posted to it after any
+        /// refusal, so once the exit has been read a refusal has too.
+        member _.MemoryLimitHitByExit =
+            if not hit then
+                drain ExitMessageWaitMs
+
+            hit
 
         /// The highest commit charge the job reached — what the cap was
         /// measured against — or 0 when the query fails.
@@ -406,10 +431,10 @@ module ProcessIsolation =
             else
                 0L
 
-        member _.Cap = cap
-
         /// Put `proc` under the job.
         member _.Assign(proc: Process) : Result<unit, string> =
+            workerId <- nativeint proc.Id
+
             if Kernel32.AssignProcessToJobObject(job, proc.Handle) then
                 Ok()
             else
@@ -483,7 +508,7 @@ module ProcessIsolation =
                             Kernel32.CloseHandle job |> ignore
                             Error $"SetInformationJobObject(completion port): {reason}"
                         else
-                            Ok(new JobObject(job, port, cap))
+                            Ok(new JobObject(job, port))
 
     /// Run `entry` over `request` in a fresh worker started by
     /// `launcher`, under `limits`.
@@ -512,10 +537,10 @@ module ProcessIsolation =
 
             match limits.MemoryCap with
             | Some cap ->
-                // The managed half of the cap: the runtime refuses to grow
-                // the GC heap past it, so a managed allocation burst is an
-                // OutOfMemoryException inside the worker (→ `EntryFailed`)
-                // rather than a wait for the sampler.
+                // The managed half of the cap: the runtime collects to stay
+                // under it and refuses to grow the GC heap past it. That
+                // refusal never reaches the kernel, so the worker reports
+                // it through `WorkerMemoryRefusal.ExitCode`.
                 psi.Environment["DOTNET_GCHeapHardLimit"] <- sprintf "0x%X" cap
             | None -> ()
 
@@ -573,8 +598,12 @@ module ProcessIsolation =
                 let capHit () =
                     job |> Option.exists (fun j -> j.MemoryLimitHit)
 
+                let mutable peakResident = 0L
+
                 let observedPeak () =
-                    job |> Option.map (fun j -> j.PeakCommit) |> Option.defaultValue 0L
+                    match job with
+                    | Some job -> job.PeakCommit
+                    | None -> peakResident
 
                 let diagnostic = Tail DiagnosticTailChars
 
@@ -623,9 +652,9 @@ module ProcessIsolation =
                                 Some(cap, observedPeak ())
                             | Some cap ->
                                 // Second line: the resident-set sampler.
-                                sampleResidentSet proc
-                                |> Option.filter (fun observed -> observed > cap)
-                                |> Option.map (fun observed -> cap, observed)
+                                let observed = sampleResidentSet proc |> Option.defaultValue 0L
+                                peakResident <- max peakResident observed
+                                if observed > cap then Some(cap, observed) else None
 
                         match tripped with
                         | Some(cap, observed) ->
@@ -637,31 +666,32 @@ module ProcessIsolation =
 
                 // Let the child finish on its own once it has answered; a
                 // worker that answers and then hangs is killed at the
-                // deadline like any other.
-                let remaining = limits.Timeout - clock.Elapsed
-
-                if not (proc.WaitForExit(max 0 (int remaining.TotalMilliseconds))) then
-                    kill proc
+                // deadline like any other. One the kernel has refused is
+                // killed as soon as that is known: a runtime that cannot
+                // commit memory may never complete its own shutdown.
+                while not (proc.WaitForExit samplePeriod) do
+                    if clock.Elapsed > limits.Timeout || capHit () then
+                        kill proc
 
                 proc.WaitForExit()
                 do! writer |> Async.AwaitTask
 
-                // The kernel may have refused a commit AFTER the last
-                // poll and BEFORE the worker answered or died — a
-                // managed OutOfMemoryException is caught inside the
-                // worker and answered as a rejection, and a native
-                // parser handed a NULL from malloc does whatever it
-                // does next. Whatever it said, it said it as a process
-                // the cap had already been enforced against; the cap
-                // is the outcome.
-                let capHitAfterAll =
+                // Whatever the worker said, it said it as a process that
+                // had been refused memory; the cap is the outcome. Two
+                // witnesses: the kernel, for a commit, and the worker's
+                // exit code, for the managed heap.
+                let capRefusal =
                     match watch, limits.MemoryCap with
-                    | Some(Watch.Killed _), _
+                    | Some(Watch.Killed(IsolationRefusal.MemoryCapExceeded _)), _
                     | _, None -> None
-                    | _, Some cap when capHit () -> Some(cap, observedPeak ())
-                    | _, Some _ -> None
+                    | _, Some cap ->
+                        let refused =
+                            proc.ExitCode = WorkerMemoryRefusal.ExitCode
+                            || job |> Option.exists (fun j -> j.MemoryLimitHitByExit)
 
-                match watch, capHitAfterAll with
+                        if refused then Some(cap, observedPeak ()) else None
+
+                match watch, capRefusal with
                 | _, Some(cap, observed) -> return Error(IsolationRefusal.MemoryCapExceeded(cap, observed))
                 | Some(Watch.Killed refusal), _ -> return Error refusal
                 | Some Watch.Answered, _

@@ -133,6 +133,15 @@ let private workerTests =
                 Expect.stringContains message "the entry point raised" "exception message"
             | other -> failtestf "expected Rejected; got %A" other
 
+        testCase "an entry point that runs out of memory → Rejected, exit 66"
+        <| fun () ->
+            let exit, response = serve typeof<WrappedOutOfMemoryEntry> (request [] [||])
+            Expect.equal exit 66 "the exit code the host reads as a memory refusal"
+
+            match response with
+            | Some(WorkerResponse.Rejected message) -> Expect.stringContains message "the parse failed" "message"
+            | other -> failtestf "expected Rejected; got %A" other
+
         testCase "a type without a parameterless constructor → Unresolvable, exit 65"
         <| fun () ->
             let exit, response = serve typeof<UnconstructibleEntry> (request [] [||])
@@ -255,15 +264,52 @@ let private processTests =
                 Expect.equal reported cap "the cap it was run under"
 
                 if ProcessIsolation.kernelMemoryCapSupported then
-                    // The Job Object refuses the commit that would cross
-                    // the cap, so the peak the kernel recorded is AT OR
-                    // UNDER it: a run that ever observed more than the
-                    // cap was not kernel-enforced and this must go red.
-                    Expect.isLessThanOrEqual observed cap "the kernel refused before the cap was crossed"
-                    Expect.isGreaterThan observed (cap / 2L) "the peak is the cap's neighbourhood, not a stale zero"
+                    // No upper bound: this entry touches what it holds, so
+                    // shared pages can carry its resident set over the cap
+                    // and the sampler may trip before the kernel does. That
+                    // the kernel enforces the cap is the next case's to pin.
+                    Expect.isGreaterThan observed (cap / 2L) "the figure is the cap's neighbourhood, not a stale zero"
                 else
                     Expect.isGreaterThan observed cap "the resident-set sample that tripped the sampler"
             | other -> failtestf "expected MemoryCapExceeded; got %A" other
+
+        testCase "an allocation only the kernel can see is refused, and is MemoryCapExceeded"
+        <| fun () ->
+            if not ProcessIsolation.kernelMemoryCapSupported then
+                skiptest "this host has no kernel-enforced cap"
+
+            let cap = 256L * 1024L * 1024L
+
+            let outcome =
+                CompanionIsolation.run<UntouchedAllocationEntry> (outOfProcess generous (Some cap)) (request [] [||])
+                |> Async.RunSynchronously
+
+            match outcome with
+            | Error(IsolationRefusal.MemoryCapExceeded(reported, observed)) ->
+                Expect.equal reported cap "the cap it was run under"
+                Expect.isLessThanOrEqual observed cap "the kernel refused before the cap was crossed"
+                Expect.isGreaterThan observed 0L "the job's recorded peak"
+            | other -> failtestf "expected MemoryCapExceeded; got %A" other
+
+        for name, entry, input in
+            [
+                "in the entry point", typeof<ManagedAllocatingEntry>, 0
+                "on a thread the entry point started", typeof<ManagedAllocatingThreadEntry>, 0
+                "reading a request larger than the cap", typeof<EchoEntry>, 160 * 1024 * 1024
+            ] do
+            testCase $"a managed heap refusal {name} is MemoryCapExceeded"
+            <| fun () ->
+                let cap = 128L * 1024L * 1024L
+
+                let outcome =
+                    (outOfProcess generous (Some cap)).Run(entry, request [] (Array.zeroCreate input))
+                    |> Async.RunSynchronously
+
+                match outcome with
+                | Error(IsolationRefusal.MemoryCapExceeded(reported, observed)) ->
+                    Expect.equal reported cap "the cap it was run under"
+                    Expect.isGreaterThan observed 0L "a measured figure, not a default"
+                | other -> failtestf "expected MemoryCapExceeded; got %A" other
 
         testCase "an entry point the worker cannot construct is WorkerUnavailable naming it"
         <| fun () ->
