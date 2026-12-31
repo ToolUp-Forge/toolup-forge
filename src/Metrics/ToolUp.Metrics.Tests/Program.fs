@@ -8,7 +8,7 @@ open Expecto
 open ToolUp.Platform.Tests.Support
 
 let private registeredTests =
-    testList "ToolUp.Metrics.Tests" [ OtelActivitySinkTests.tests ]
+    testList "ToolUp.Metrics.Tests" [ OtelActivitySinkTests.tests; OtelMetricsSinkTests.tests ]
 
 /// The registered list plus the guard that makes an unregistered `[<Tests>]`
 /// binding fail loudly instead of vanishing: this pack runs an

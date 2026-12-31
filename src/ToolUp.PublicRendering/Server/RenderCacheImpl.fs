@@ -378,7 +378,7 @@ module EdgeAwareRenderCacheInvalidation =
 // ─── Default request-coalescer (stampede protection) ─────────────────
 //
 // `InProcessRenderCoalescer` is the default `IRenderCoalescer`: a
-// process-local single-flight keyed by `RenderKey`. It collapses a
+// process-local single-flight keyed by `RenderKey` and result type. It collapses a
 // cold-key traffic spike within one replica so the expensive
 // produce-and-store step runs once per in-flight key instead of once per
 // concurrent request. Like `InMemoryRenderCache`, it is single-instance —
@@ -386,26 +386,31 @@ module EdgeAwareRenderCacheInvalidation =
 // supply a distributed coalescer for cross-replica single-flight (the seam
 // allows it, the SDK does not mandate it — GP 12).
 
-/// Process-local per-`RenderKey` single-flight. While a render for a key
-/// is in flight, all concurrent callers for that key share the one
-/// computation; once it completes the key is released so a later miss
-/// starts a fresh round.
+/// Process-local single-flight per `RenderKey` and result type. While a
+/// render for a key is in flight, all concurrent callers for that key at
+/// the same result type share the one computation; once it completes the
+/// key is released so a later miss starts a fresh round. A caller at
+/// another type has a round of its own.
 type InProcessRenderCoalescer() =
 
-    // One in-flight entry per key. The value is a `Lazy` wrapping the
+    // One in-flight entry per key and result type. The value is a `Lazy` wrapping the
     // shared task so the produce thunk starts *exactly once* even under a
     // `GetOrAdd` factory race: `ConcurrentDictionary` may invoke the
     // factory more than once under contention, but it publishes and returns
     // a single `Lazy`, and only that published `Lazy` is ever forced —
     // the discarded ones never run their thunk. The result is boxed to
-    // `obj` so one non-generic map serves every `Coalesce<'T>` call site.
-    let inFlight = ConcurrentDictionary<RenderKey, Lazy<Task<obj>>>()
+    // `obj` so one non-generic map serves every `Coalesce<'T>` call site;
+    // `'T` is part of what the entry is filed under, so the `unbox` below
+    // only ever meets a value the same `'T` boxed.
+    let inFlight = ConcurrentDictionary<struct (RenderKey * Type), Lazy<Task<obj>>>()
 
     interface IRenderCoalescer with
         member _.Coalesce (key: RenderKey) (produce: unit -> Async<'T>) : Async<'T> =
+            let slot = struct (key, typeof<'T>)
+
             let entry =
                 inFlight.GetOrAdd(
-                    key,
+                    slot,
                     fun _ ->
                         lazy
                             (Async.StartAsTask(
@@ -429,7 +434,7 @@ type InProcessRenderCoalescer() =
                     // the coalescer's). Remove by (key, value) identity so a
                     // newer round's entry, if one already replaced ours, is
                     // left untouched.
-                    inFlight.TryRemove(KeyValuePair(key, entry)) |> ignore
+                    inFlight.TryRemove(KeyValuePair(slot, entry)) |> ignore
             }
 
 module InProcessRenderCoalescer =

@@ -282,7 +282,11 @@ type IRenderCoalescer =
     /// Run `produce` at most once per in-flight `key`: the first caller for
     /// a key with no render in flight runs `produce`; every concurrent
     /// caller for the same key awaits that same computation and observes its
-    /// result. Distinct keys never block each other. Once `produce`
+    /// result. The result type is part of the key's identity: a concurrent
+    /// call for the same key at another `'T` runs its own `produce` and
+    /// never observes the first call's value, so an implementation that
+    /// erases `'T` keeps the type beside the key. Distinct keys never block
+    /// each other. Once `produce`
     /// completes (and its result is handed to all awaiters) the key is no
     /// longer in flight — a later miss for the same key (e.g. after the
     /// stored entry expires) starts a fresh single-flight round. An
