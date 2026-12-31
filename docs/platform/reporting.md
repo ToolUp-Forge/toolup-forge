@@ -114,17 +114,13 @@ grammar, and two grammars disagree slowly: the deck's chart and the page's
 chart of the same series drift a scale, then a number. So the grammar
 stays here and the **artifact** crosses.
 
-```fsharp skip=fragment
+```fsharp
 // Composition wires the deployment's own renderer in as data — the
 // grammar lives in another companion, and a companion never reaches
 // into another (GP 1).
 let renderer: ChartArtifactRenderer = {
     MediaType = "image/svg+xml"
-    Render =
-        fun props ->
-            NarrativeCharts.renderChart props
-            |> RenderView.AsString.htmlNode
-            |> Encoding.UTF8.GetBytes
+    Render = NarrativeCharts.renderSvgDocument >> Encoding.UTF8.GetBytes
 }
 
 let artifact =
@@ -138,6 +134,27 @@ let artifact =
         }
     }
 ```
+
+The artifact is a file, not a piece of a page. An export tier embeds the
+bytes as they stand, so they must be what the media type says with nothing
+around them: `svg` as the root element, in the SVG namespace, with its size,
+its title and its colour stated inside it. That is
+`NarrativeCharts.renderSvgDocument`. The grammar's page form,
+`NarrativeCharts.renderChart`, is an HTML `figure` that takes its namespace
+and its colour from the page, so it does not belong under `image/svg+xml`.
+Both draw the same marks.
+
+- **Colour.** The marks are drawn in `currentColor`. In the file that is
+  black, whatever the page's text colour is.
+- **Title.** It is the document's `title` element, which names the chart and
+  is not drawn. A tier that wants a visible caption sets it from
+  `Metadata.Title`.
+- **No data.** An empty or malformed series gives an SVG document that says
+  "No chart data.", so the bytes always match the media type.
+
+A composition that wires `renderChart` keeps its bytes and its hashes until
+it changes its own wiring. Changing it changes the hash of every chart
+artifact once.
 
 `ChartArtifact.render` draws nothing itself: it builds the prop bag the
 grammar already reads and hands it to the supplied function. What keeps

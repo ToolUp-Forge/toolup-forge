@@ -22,6 +22,9 @@
 /// // or merge NarrativeCharts.registry into a larger component registry
 /// ```
 ///
+/// The registry draws a chart into a page. A chart that leaves the page as a
+/// file is `NarrativeCharts.renderSvgDocument`, which draws the same marks.
+///
 /// The on-the-wire prop format (mirrored by `NarrativeFromData.chart`):
 ///   - `"chart.kind"`   — `"line"` | `"bar"` | `"area"` (default `"line"`)
 ///   - `"chart.title"`  — optional visible caption
@@ -39,6 +42,7 @@ namespace ToolUp.PublicRendering
 
 open System
 open System.Globalization
+open System.Xml
 open Giraffe.ViewEngine
 
 module NarrativeCharts =
@@ -98,6 +102,8 @@ module NarrativeCharts =
     let private fmt (n: float) : string =
         // One-decimal, InvariantCulture — byte-stable coordinates.
         Math.Round(n, 1).ToString("0.0", inv)
+
+    let private viewBox = sprintf "0 0 %s %s" (fmt W) (fmt H)
 
     /// Map values to the plot coordinates of a line or an area. x is evenly
     /// spaced from edge to edge of the plot; y inverts the value range into
@@ -206,34 +212,106 @@ module NarrativeCharts =
             [ axis (H - Pad); renderLine true coords; renderLine false coords ]
         | _ -> [ axis (H - Pad); renderLine false (project points) ]
 
+    [<Literal>]
+    let private NoData = "No chart data."
+
+    /// The kind, the title where there is one to show, and the points.
+    let private readProps (props: Map<string, string>) : string * string option * (string * float) list =
+        props.TryFind KeyKind |> Option.defaultValue "line",
+        props.TryFind KeyTitle |> Option.filter (fun t -> t <> ""),
+        props.TryFind KeyPoints |> Option.defaultValue "" |> decodePoints
+
     /// The pure `props -> XmlNode` renderer registered for the `"chart"`
     /// component. Empty / malformed data degrades to a labelled
     /// placeholder rather than a broken SVG.
     let renderChart (props: Map<string, string>) : XmlNode =
-        let kind = props.TryFind KeyKind |> Option.defaultValue "line"
-        let title = props.TryFind KeyTitle
-        let points = props.TryFind KeyPoints |> Option.defaultValue "" |> decodePoints
+        let kind, title, points = readProps props
 
         let titleNode =
-            match title with
-            | Some t when t <> "" -> [ tag "figcaption" [ _class "tu-chart__caption" ] [ encodedText t ] ]
-            | _ -> []
+            title
+            |> Option.toList
+            |> List.map (fun t -> tag "figcaption" [ _class "tu-chart__caption" ] [ encodedText t ])
 
         if List.isEmpty points then
-            figure [ _class "tu-chart tu-chart--empty" ] (titleNode @ [ encodedText "No chart data." ])
+            figure [ _class "tu-chart tu-chart--empty" ] (titleNode @ [ encodedText NoData ])
         else
             let svg =
                 tag
                     "svg"
                     [
                         _class (sprintf "tu-chart__svg tu-chart__svg--%s" kind)
-                        attr "viewBox" (sprintf "0 0 %s %s" (fmt W) (fmt H))
+                        attr "viewBox" viewBox
                         attr "role" "img"
                         attr "preserveAspectRatio" "none"
                     ]
                     (renderMarks kind points)
 
             figure [ _class (sprintf "tu-chart tu-chart--%s" kind) ] (svg :: titleNode)
+
+    /// Text as an XML file can carry it: a character XML forbids becomes
+    /// U+FFFD. Markup is escaped, and a lone surrogate replaced, by the view
+    /// engine.
+    let private xmlText (s: string) : XmlNode =
+        s
+        |> String.map (fun c ->
+            if XmlConvert.IsXmlChar c || Char.IsSurrogate c then
+                c
+            else
+                '\uFFFD')
+        |> encodedText
+
+    /// The chart as an SVG document: the text of a file that opens on its own
+    /// under `image/svg+xml`, to be encoded as UTF-8. It carries the same marks
+    /// as `renderChart`, and what a page would have supplied around them:
+    ///
+    ///   - **The root** is `svg`, in the SVG namespace, 320 by 160 user units.
+    ///     It has no XML declaration, so it can also be placed whole inside
+    ///     another SVG document.
+    ///   - **The title**, where the chart has one, is the root's `title`. That
+    ///     names the chart to a reader's software; it is not drawn, so a
+    ///     surface that wants a visible caption sets its own.
+    ///   - **The ink.** On a page `currentColor` is the colour of the text
+    ///     around the chart. A file has no text around it, so the root sets the
+    ///     colour itself, to black.
+    ///
+    /// Empty or malformed data gives an SVG document that says there is no
+    /// chart data. The result is an SVG document for every prop bag.
+    ///
+    /// It returns text and not a node so that it cannot be registered as a
+    /// page component: `renderChart` is the page's form.
+    let renderSvgDocument (props: Map<string, string>) : string =
+        let kind, title, points = readProps props
+
+        let titleNode =
+            title |> Option.toList |> List.map (fun t -> tag "title" [] [ xmlText t ])
+
+        let drawn =
+            if List.isEmpty points then
+                [
+                    tag "text" [
+                        attr "x" (fmt (W / 2.0))
+                        attr "y" (fmt (H / 2.0))
+                        attr "text-anchor" "middle"
+                        attr "font-family" "sans-serif"
+                        attr "font-size" "12"
+                        attr "fill" "currentColor"
+                    ] [ encodedText NoData ]
+                ]
+            else
+                renderMarks kind points
+
+        tag
+            "svg"
+            [
+                attr "xmlns" "http://www.w3.org/2000/svg"
+                attr "width" (fmt W)
+                attr "height" (fmt H)
+                attr "viewBox" viewBox
+                attr "role" "img"
+                attr "color" "#000000"
+            ]
+            (titleNode @ drawn)
+        |> RenderView.AsString.xmlNode
 
     /// A `NarrativeLayout.ComponentRegistry` containing just the chart
     /// renderer. Merge it into a deployment's registry, or pass it

@@ -11,7 +11,6 @@ module ToolUp.Platform.Tests.InProcess.DeckExportSeamTests
 
 open System.Text
 open Expecto
-open Giraffe.ViewEngine
 open ToolUp.PublicRendering
 open ToolUp.Reporting
 open ToolUp.Reporting.IReportTemplateStore
@@ -46,8 +45,8 @@ module CitationGates = ToolUp.Platform.Tests.CitationGates
 //
 // **The handoff half** is a promise of determinism, and a determinism
 // test that renders through a stub proves the stub. So the artifact tests
-// drive the REAL chart grammar — the same `NarrativeCharts.renderChart`
-// published pages draw through — and the conformance case pins
+// drive the REAL chart grammar — `NarrativeCharts.renderSvgDocument`, the
+// file form of the marks published pages draw — and the conformance case pins
 // `ChartArtifact.props` against the grammar's OWN projector
 // (`NarrativeFromData.chart`), which is what keeps the reproduced prop
 // encoding a shared surface rather than a second grammar that agrees
@@ -58,13 +57,9 @@ module CitationGates = ToolUp.Platform.Tests.CitationGates
 /// The composition-supplied bridge from the handoff contract to the
 /// deployment's own deterministic chart renderer. Verbatim the shape the
 /// `ChartArtifact` module header documents.
-let private svgRenderer: ChartArtifactRenderer = {
+let svgRenderer: ChartArtifactRenderer = {
     MediaType = "image/svg+xml"
-    Render =
-        fun props ->
-            NarrativeCharts.renderChart props
-            |> RenderView.AsString.htmlNode
-            |> Encoding.UTF8.GetBytes
+    Render = NarrativeCharts.renderSvgDocument >> Encoding.UTF8.GetBytes
 }
 
 let private series = [
