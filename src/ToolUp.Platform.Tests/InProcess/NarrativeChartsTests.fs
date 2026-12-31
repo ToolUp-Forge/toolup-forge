@@ -4,10 +4,16 @@
 module ToolUp.Platform.Tests.InProcess.NarrativeChartsTests
 
 open System.Globalization
+open System.IO
+open System.Net
+open System.Text
 open System.Text.Json
 open System.Text.RegularExpressions
+open System.Xml.Linq
 open Expecto
 open Giraffe.ViewEngine
+open ToolUp.InterPlatform
+open ToolUp.Reporting
 open ToolUp.Platform.Narrative
 open ToolUp.PublicRendering
 open ToolUp.Remoting.Json.SystemTextJson
@@ -131,6 +137,51 @@ let private expectInsideCanvas (bars: Bar list) =
         Expect.isTrue
             (b.X >= 0.0 && b.Y >= 0.0 && b.Right <= 320.0 && b.Bottom <= 160.0)
             (sprintf "%A lies wholly inside the 320 by 160 view box" b)
+
+let private svgNs = XNamespace.Get "http://www.w3.org/2000/svg"
+
+/// The bytes read as a standalone file: well-formed XML whose root is an
+/// `svg` element in the SVG namespace, or the test fails.
+let private svgRoot (bytes: byte[]) : XElement =
+    use stream = new MemoryStream(bytes)
+    let root = XDocument.Load(stream).Root
+    Expect.equal root.Name (svgNs + "svg") "the root is svg in the SVG namespace"
+    root
+
+/// The SVG children of an element with one local name.
+let private childrenOf (name: string) (parent: XElement) =
+    parent.Elements(svgNs + name) |> List.ofSeq
+
+/// A chart artefact made by the wiring the reporting guide documents.
+let private artifactBytes (kind: string) (title: string option) (points: (string * float) list) : byte[] =
+    (ChartArtifact.render DeckExportSeamTests.svgRenderer {
+        Kind = kind
+        Title = title
+        Points = points |> List.map (fun (label, value) -> { Label = label; Value = value })
+        Binding = {
+            ArtifactKey = None
+            DatasetVintage = None
+        }
+    })
+        .Content
+
+/// The wiring the header of `PeerViewContract.fs` documents: every requested
+/// series in one artefact.
+let private peerRenderer: PeerViewRenderer = {
+    MediaType = "image/svg+xml"
+    Render =
+        fun bags ->
+            let rows =
+                bags
+                |> List.mapi (fun row bag ->
+                    let chart = NarrativeCharts.renderSvgDocument bag
+                    let name = WebUtility.HtmlEncode bag[PeerView.TitleProp]
+                    $"<g transform=\"translate(0 {180 * row})\">{chart}<text x=\"12\" y=\"172\" font-size=\"12\">{name}</text></g>")
+                |> String.concat ""
+
+            $"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 320 {180 * bags.Length}\">{rows}</svg>"
+            |> Encoding.UTF8.GetBytes
+}
 
 let tests =
     testList "Phase 94 Narrative charts" [
@@ -380,12 +431,14 @@ let tests =
                 close b.Y 148.0 "on the axis"
         }
 
-        test "line and area charts keep their exact bytes" {
-            let expected kind marks =
+        test "line, area, bar and empty charts keep their exact page bytes" {
+            let expected kind axisY marks =
                 sprintf
-                    "<figure class=\"tu-chart tu-chart--%s\"><svg class=\"tu-chart__svg tu-chart__svg--%s\" viewBox=\"0 0 320.0 160.0\" role=\"img\" preserveAspectRatio=\"none\"><line class=\"tu-chart__axis\" x1=\"12.0\" y1=\"148.0\" x2=\"308.0\" y2=\"148.0\" stroke=\"currentColor\"></line>%s</svg><figcaption class=\"tu-chart__caption\">Revenue</figcaption></figure>"
+                    "<figure class=\"tu-chart tu-chart--%s\"><svg class=\"tu-chart__svg tu-chart__svg--%s\" viewBox=\"0 0 320.0 160.0\" role=\"img\" preserveAspectRatio=\"none\"><line class=\"tu-chart__axis\" x1=\"12.0\" y1=\"%s\" x2=\"308.0\" y2=\"%s\" stroke=\"currentColor\"></line>%s</svg><figcaption class=\"tu-chart__caption\">Revenue</figcaption></figure>"
                     kind
                     kind
+                    axisY
+                    axisY
                     marks
 
             let polyline =
@@ -394,14 +447,117 @@ let tests =
             let polygon =
                 "<polygon class=\"tu-chart__area\" points=\"12.0,148.0 160.0,12.0 308.0,80.0 308.0,148.0 12.0,148.0\" fill=\"currentColor\"></polygon>"
 
-            Expect.equal
-                (renderProps (NarrativeFromData.chart NarrativeFromData.Line (Some "Revenue") series))
-                (expected "line" polyline)
-                "line bytes"
+            let rects =
+                "<rect class=\"tu-chart__bar\" x=\"31.7\" y=\"80.0\" width=\"59.2\" height=\"68.0\" fill=\"currentColor\"></rect><rect class=\"tu-chart__bar\" x=\"130.4\" y=\"12.0\" width=\"59.2\" height=\"136.0\" fill=\"currentColor\"></rect><rect class=\"tu-chart__bar\" x=\"229.1\" y=\"46.0\" width=\"59.2\" height=\"102.0\" fill=\"currentColor\"></rect>"
+
+            let page kind points =
+                renderProps (NarrativeFromData.chart kind (Some "Revenue") points)
+
+            Expect.equal (page NarrativeFromData.Line series) (expected "line" "148.0" polyline) "line bytes"
 
             Expect.equal
-                (renderProps (NarrativeFromData.chart NarrativeFromData.Area (Some "Revenue") series))
-                (expected "area" (polygon + polyline))
+                (page NarrativeFromData.Area series)
+                (expected "area" "148.0" (polygon + polyline))
                 "area bytes"
+
+            Expect.equal (page NarrativeFromData.Bar series) (expected "bar" "148.0" rects) "bar bytes"
+
+            Expect.equal
+                (page NarrativeFromData.Bar [])
+                "<figure class=\"tu-chart tu-chart--empty\"><figcaption class=\"tu-chart__caption\">Revenue</figcaption>No chart data.</figure>"
+                "empty bytes"
+        }
+
+        // ─── The chart as a file of its own ──────────────────────────
+
+        for kind, mark in [ "line", "polyline"; "area", "polygon"; "bar", "rect" ] do
+            test (sprintf "the artefact of a chart of kind %s is an SVG document with its title inside" kind) {
+                let root = svgRoot (artifactBytes kind (Some "Revenue") series)
+                Expect.equal (childrenOf "title" root |> List.map _.Value) [ "Revenue" ] "one title, in the root"
+                Expect.isNonEmpty (childrenOf mark root) "the marks are SVG elements too"
+            }
+
+            test (sprintf "the artefact of a chart of kind %s carries exactly the marks the page draws" kind) {
+                let marks =
+                    let page =
+                        NarrativeCharts.renderChart (Map [ "chart.kind", kind; "chart.points", "Jan=10;Feb=20;Mar=15" ])
+                        |> RenderView.AsString.htmlNode
+
+                    Regex.Match(page, "<svg[^>]*>(.+)</svg>").Groups[1].Value
+
+                Expect.isNotEmpty marks "fixture precondition: the page draws marks"
+
+                let document = Encoding.UTF8.GetString(artifactBytes kind None series)
+                svgRoot (Encoding.UTF8.GetBytes document) |> ignore
+                Expect.stringEnds document (">" + marks + "</svg>") "the same marks, and nothing drawn beside them"
+            }
+
+        test "a chart artefact states its own size and ink, which no page supplies" {
+            let root = svgRoot (artifactBytes "line" None series)
+
+            let attribute name =
+                root.Attribute(XName.Get name) |> Option.ofObj |> Option.map _.Value
+
+            Expect.equal (attribute "width") (Some "320.0") "a width"
+            Expect.equal (attribute "height") (Some "160.0") "a height"
+            Expect.equal (attribute "viewBox") (Some "0 0 320.0 160.0") "the page's canvas"
+            Expect.equal (attribute "color") (Some "#000000") "the colour currentColor resolves to"
+            Expect.isEmpty (childrenOf "title" root) "an untitled chart declares no title"
+        }
+
+        test "a chart with nothing to draw is still an SVG document, and says so" {
+            let empty = [
+                "no points", artifactBytes "bar" (Some "Revenue") []
+                "malformed points",
+                DeckExportSeamTests.svgRenderer.Render(
+                    Map [
+                        "chart.kind", "bar"
+                        "chart.title", "Revenue"
+                        "chart.points", "=1;Jan;Feb=x"
+                    ]
+                )
+                "no points prop", DeckExportSeamTests.svgRenderer.Render(Map [ "chart.title", "Revenue" ])
+            ]
+
+            for case, bytes in empty do
+                let root = svgRoot bytes
+                Expect.equal (childrenOf "title" root |> List.map _.Value) [ "Revenue" ] (case + ": titled")
+                Expect.equal (childrenOf "text" root |> List.map _.Value) [ "No chart data." ] (case + ": says so")
+        }
+
+        test "a title no XML file may carry as written still gives an SVG document" {
+            let loneSurrogate = System.String(char 0xD800, 1)
+            let title = "A < B & \"C\" \u0001\uFFFF é \U0001F600" + loneSurrogate
+            let root = svgRoot (artifactBytes "line" (Some title) series)
+
+            Expect.equal
+                (childrenOf "title" root |> List.map _.Value)
+                [ "A < B & \"C\" \uFFFD\uFFFD é \U0001F600\uFFFD" ]
+                "markup is escaped, and a character XML forbids is replaced"
+        }
+
+        test "a peer view of several series is one SVG document holding a chart for each" {
+            let bag name : PeerViewSeries = {
+                Name = name
+                Points = [ { Label = "w1"; Value = 1.0 }; { Label = "w2"; Value = 2.0 } ]
+            }
+
+            let root =
+                [ bag "spend"; bag "clicks" ]
+                |> List.map (PeerView.chartProps "line")
+                |> peerRenderer.Render
+                |> svgRoot
+
+            let charts = root.Descendants(svgNs + "svg") |> List.ofSeq
+
+            Expect.equal
+                (charts |> List.collect (childrenOf "title") |> List.map _.Value)
+                [ "spend"; "clicks" ]
+                "each series is a titled chart, in request order"
+
+            Expect.equal
+                (childrenOf "g" root |> List.collect (childrenOf "text") |> List.map _.Value)
+                [ "spend"; "clicks" ]
+                "and its name is drawn"
         }
     ]

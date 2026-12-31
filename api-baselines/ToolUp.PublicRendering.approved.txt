@@ -418,6 +418,7 @@ ToolUp.PublicRendering.NarrativeCharts (class)
 ToolUp.PublicRendering.NarrativeCharts.ComponentName : System.String (literal)
 ToolUp.PublicRendering.NarrativeCharts.registry : Microsoft.FSharp.Collections.FSharpMap`2[System.String, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String], Giraffe.ViewEngine.HtmlElements+XmlNode]] { get }
 ToolUp.PublicRendering.NarrativeCharts.renderChart(Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String]) : Giraffe.ViewEngine.HtmlElements+XmlNode
+ToolUp.PublicRendering.NarrativeCharts.renderSvgDocument(Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String]) : System.String
 ToolUp.PublicRendering.NarrativeData (class)
 ToolUp.PublicRendering.NarrativeData.tables(ToolUp.Platform.Narrative.NarrativeDocument) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.PublicRendering.TabularData]
 ToolUp.PublicRendering.NarrativeData.toCsv(ToolUp.PublicRendering.TabularData) : System.String

@@ -32,13 +32,14 @@
 ///      ```fsharp
 ///      let renderer: ChartArtifactRenderer = {
 ///          MediaType = "image/svg+xml"
-///          Render =
-///              fun props ->
-///                  NarrativeCharts.renderChart props
-///                  |> RenderView.AsString.htmlNode
-///                  |> Encoding.UTF8.GetBytes
+///          Render = NarrativeCharts.renderSvgDocument >> Encoding.UTF8.GetBytes
 ///      }
 ///      ```
+///
+///      The bytes are the FILE the media type names, which is why the
+///      wiring takes the grammar's document form. Its page form,
+///      `NarrativeCharts.renderChart`, is an HTML figure that leans on the
+///      page around it for its namespace and its colour.
 ///
 ///      What stops that wiring drifting into a parallel grammar is
 ///      `ChartArtifact.props`: it emits the SAME prop keys and the SAME
