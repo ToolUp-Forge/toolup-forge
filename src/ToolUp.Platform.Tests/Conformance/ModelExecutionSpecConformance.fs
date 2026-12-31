@@ -906,239 +906,6 @@ module Registry =
                 isLexical algorithm
                 && hex |> Seq.forall (fun c -> (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))
 
-// ─── Unit text (§3.5) ────────────────────────────────────────────────
-
-/// §3.5 — is a string the canonical text of an admitted unit? Written
-/// from the specification's grammar, vocabulary and canonical-text rules,
-/// so the corpus's unit vectors are checked by a reader of this harness's
-/// own rather than taken on trust. Units are compared by text and never
-/// converted, so nothing here relates one unit to another.
-[<RequireQualifiedAccess>]
-module UnitText =
-
-    /// Space-separated, as §3.5's vocabulary table writes them.
-    let private words (text: string) = text.Split ' ' |> List.ofArray
-
-    /// The admitted atoms, and whether each takes a prefix.
-    let private atoms =
-        dict [
-            for a in words "m g s A K mol cd rad sr Hz N Pa J W C V F Ohm S Wb T H lm lx Bq Gy Sv kat L t bar" ->
-                a, true
-            for a in words "min h d wk a % [ppm] [ppb] [in_i] [ft_i] [yd_i] [mi_i] [lb_av] [oz_av]" -> a, false
-        ]
-
-    /// `da` ahead of `d`, so the longer prefix is tried first.
-    let private prefixes = words "da Y Z E P T G M k h d c m u n p f a z y"
-
-    /// UCUM arbitrary units that share a currency's shape and are not
-    /// currencies.
-    let private notCurrencies =
-        set [ "[CFU]"; "[PFU]"; "[FFU]"; "[BAU]"; "[PNU]"; "[FEU]"; "[ELU]" ]
-
-    let private alias (token: string) = if token = "l" then "L" else token
-
-    /// An ISO 4217 alphabetic code in brackets. The shape is checked, not
-    /// membership of the current list.
-    let private isCurrency (token: string) =
-        token.Length = 5
-        && token[0] = '['
-        && token[4] = ']'
-        && token.Substring(1, 3) |> Seq.forall (fun c -> c >= 'A' && c <= 'Z')
-        && not (notCurrencies.Contains token)
-
-    /// A token as `(atom, prefix)`: a whole atom first, and prefix and
-    /// atom only when it is not one. A prefix on an atom that takes none
-    /// is not admitted.
-    let private atomOf (token: string) : (string * string) option =
-        let whole = alias token
-
-        if atoms.ContainsKey whole || isCurrency token then
-            Some(whole, "")
-        else
-            prefixes
-            |> List.filter (fun prefix ->
-                token.StartsWith(prefix, StringComparison.Ordinal)
-                && token.Length > prefix.Length)
-            |> List.tryPick (fun prefix ->
-                let rest = alias (token.Substring prefix.Length)
-
-                match atoms.TryGetValue rest with
-                | true, takesPrefix -> Some(if takesPrefix then Some(rest, prefix) else None)
-                | _ when isCurrency rest -> Some(Some(rest, prefix))
-                | _ -> None)
-            |> Option.flatten
-
-    exception private NotAUnit of string
-
-    let private fail message = raise (NotAUnit message)
-
-    let private add (acc: Map<string * string, int64>) key e =
-        acc |> Map.add key ((acc |> Map.tryFind key |> Option.defaultValue 0L) + e)
-
-    /// The unit's factors, `(atom, prefix) -> exponent`, merged. `.` and
-    /// `/` are left-associative with equal precedence, so a sign applies
-    /// to the one component that follows it.
-    let private parse (text: string) : Map<string * string, int64> =
-        let mutable pos = 0
-
-        let at i =
-            if i < text.Length then Some text[i] else None
-
-        let rec term (closing: char option) : Map<string * string, int64> =
-            let mutable acc = Map.empty
-            let mutable sign = 1L
-
-            if at pos = Some '/' then
-                sign <- -1L
-                pos <- pos + 1
-
-            let mutable fin = false
-
-            while not fin do
-                for KeyValue(k, e) in componentAt () do
-                    acc <- add acc k (sign * e)
-
-                if pos = text.Length || (closing.IsSome && at pos = closing) then
-                    fin <- true
-                else
-                    match at pos with
-                    | Some '.' -> sign <- 1L
-                    | Some '/' -> sign <- -1L
-                    | Some c -> fail $"unexpected '{c}' at {pos}"
-                    | None -> ()
-
-                    pos <- pos + 1
-
-            acc
-
-        and componentAt () : Map<string * string, int64> =
-            match at pos with
-            | Some '(' ->
-                pos <- pos + 1
-                let inner = term (Some ')')
-
-                if at pos <> Some ')' then
-                    fail $"unclosed '(' at {pos}"
-
-                pos <- pos + 1
-                inner
-            | Some c when Char.IsAsciiDigit c ->
-                // The factor `1` is the only number read; `10*3` and
-                // `1000` are consumed whole so they are refused whole.
-                let start = pos
-
-                while (match at pos with
-                       | Some d -> Char.IsAsciiDigit d || d = '*' || d = '^'
-                       | None -> false) do
-                    pos <- pos + 1
-
-                if text.Substring(start, pos - start) <> "1" then
-                    fail $"a numeric factor at {start}"
-
-                Map.empty
-            | _ ->
-                let start = pos
-                let mutable scanning = true
-
-                while scanning && pos < text.Length do
-                    match text[pos] with
-                    | '[' ->
-                        match text.IndexOf(']', pos) with
-                        | -1 -> fail $"unclosed '[' at {pos}"
-                        | close -> pos <- close + 1
-                    | c when Char.IsAsciiLetter c || c = '%' -> pos <- pos + 1
-                    | _ -> scanning <- false
-
-                let token = text.Substring(start, pos - start)
-
-                if token = "" then
-                    fail $"expected a unit at {pos}"
-
-                let atom =
-                    match atomOf token with
-                    | Some a -> a
-                    | None -> fail $"'{token}' is not an admitted unit"
-
-                let expStart = pos
-
-                if at pos = Some '+' || at pos = Some '-' then
-                    pos <- pos + 1
-
-                let digitsStart = pos
-
-                while (match at pos with
-                       | Some d -> Char.IsAsciiDigit d
-                       | None -> false) do
-                    pos <- pos + 1
-
-                let e =
-                    if pos = expStart then
-                        1L
-                    elif pos = digitsStart then
-                        fail $"a sign with no exponent at {expStart}"
-                    else
-                        match
-                            Int64.TryParse(
-                                text.Substring(expStart, pos - expStart),
-                                NumberStyles.AllowLeadingSign,
-                                CultureInfo.InvariantCulture
-                            )
-                        with
-                        | true, v when abs v <= 2147483647L -> v
-                        | _ -> fail $"exponent out of range at {expStart}"
-
-                // An exponent of zero removes its atom.
-                if e = 0L then Map.empty else Map.ofList [ atom, e ]
-
-        if text.Length = 0 then
-            fail "empty"
-
-        let factors = term None
-
-        if pos <> text.Length then
-            fail $"unexpected '{text[pos]}' at {pos}"
-
-        factors
-
-    /// The one canonical text of a unit's factors: ordered by atom then
-    /// prefix, ordinally; positive exponents first joined by `.`, then
-    /// each negative one as `/` and the factor; `1` when there are none.
-    let private render (factors: Map<string * string, int64>) =
-        let ordered =
-            factors
-            |> Map.toList
-            |> List.filter (fun (_, e) -> e <> 0L)
-            |> List.sortWith (fun ((a1, p1), _) ((a2, p2), _) ->
-                match Canonical.ordinal a1 a2 with
-                | 0 -> Canonical.ordinal p1 p2
-                | c -> c)
-
-        let token ((atom, prefix), e: int64) =
-            prefix + atom + (if abs e = 1L then "" else string (abs e))
-
-        let up = ordered |> List.filter (fun (_, e) -> e > 0L) |> List.map token
-        let down = ordered |> List.filter (fun (_, e) -> e < 0L) |> List.map token
-
-        if List.isEmpty up && List.isEmpty down then
-            "1"
-        else
-            String.Join(".", up) + String.Join("", down |> List.map (fun t -> "/" + t))
-
-    /// Why a text is not canonical unit text, or `None` when it is.
-    let violation (text: string) : string option =
-        let parsed =
-            try
-                Ok(parse text)
-            with NotAUnit why ->
-                Error why
-
-        match parsed with
-        | Error why -> Some $"'{text}' is not a unit: {why}"
-        | Ok factors ->
-            match render factors with
-            | canonical when canonical = text -> None
-            | canonical -> Some $"'{text}' is not canonical unit text; the unit is written '{canonical}'"
-
 // ─── Encoding back to canonical bytes (§3 + §5 declaration order) ────
 
 [<RequireQualifiedAccess>]
@@ -1586,7 +1353,7 @@ module Decode =
 
         // §7.9 `submission-gate-unit-invalid` — a threshold in a unit
         // nobody can read is a threshold nobody can compare against.
-        match unit |> Option.bind UnitText.violation with
+        match unit |> Option.bind ModelExecutionUnits.violation with
         | Some why -> refuse "submission-gate-unit-invalid" (InvalidSubmission $"gate unit: {why} (§3.5)")
         | None -> ()
 
@@ -1801,7 +1568,7 @@ module Decode =
             (diagnosticUnits |> List.map snd)
             @ (gateVerdicts |> List.choose (fun (v: SpecGateVerdict) -> v.Unit))
 
-        match stated |> List.tryPick UnitText.violation with
+        match stated |> List.tryPick ModelExecutionUnits.violation with
         | Some why -> refuse "outcome-diagnostic-unit-invalid" (InvalidSubmission $"{why} (§3.5)")
         | None -> ()
 
@@ -1955,7 +1722,7 @@ module Decode =
 
         // §7.9 `snapshot-unit-invalid` — refused rather than normalised:
         // two texts for one unit would give one quantity two encodings.
-        match unit |> Option.bind UnitText.violation with
+        match unit |> Option.bind ModelExecutionUnits.violation with
         | Some why -> refuse "snapshot-unit-invalid" (InvalidSubmission $"quantity unit: {why} (§3.5)")
         | None -> ()
 
@@ -2012,7 +1779,7 @@ module Decode =
 
         // §7.9 `scorecard-unit-invalid` — a row's unit is compared as text
         // with the snapshot's, so it is canonical text or nothing.
-        match unit |> Option.bind UnitText.violation with
+        match unit |> Option.bind ModelExecutionUnits.violation with
         | Some why -> refuse "scorecard-unit-invalid" (InvalidSubmission $"row quantity unit: {why} (§3.5)")
         | None -> ()
 
@@ -3962,6 +3729,56 @@ let private nonVacuityTests =
             Expect.isOk (Decode.envelope refused) "the refusal arm must distinguish the mismatch from the document"
         }
 
+        test "the platform refuses the corpus's unit vectors by their own class (§7.9)" {
+            // The reject arm above is the harness's decoder over the platform's
+            // reader; this holds the refusals the platform's own receive path
+            // makes to the class each vector names.
+            let refusalOf (family: string) (body: JsonElement) =
+                match family with
+                | "fit-submission" ->
+                    body.GetProperty("gates").EnumerateArray()
+                    |> Seq.tryPick (fun gate ->
+                        let unit =
+                            match gate.TryGetProperty "unit" with
+                            | true, u -> Some(u.GetString())
+                            | _ -> None
+
+                        ModelExecutionUnits.gateRefusal (gate.GetProperty("name").GetString()) unit)
+                | _ ->
+                    let members (name: string) (read: JsonElement -> 'a) =
+                        body.GetProperty(name).EnumerateObject()
+                        |> Seq.map (fun p -> p.Name, read p.Value)
+                        |> Map.ofSeq
+
+                    ModelExecutionUnits.diagnosticRefusal
+                        (members "diagnostics" _.GetDouble())
+                        (members "diagnosticUnits" _.GetString())
+
+            let classes = [
+                "submission-gate-unit-invalid"
+                "outcome-diagnostic-unit-invalid"
+                "outcome-diagnostic-unit-orphan"
+            ]
+
+            let covered = [
+                for v in vectorsOf "reject" do
+                    match v.Reject with
+                    | Some expected when List.contains expected classes ->
+                        use document = JsonDocument.Parse(Corpus.bytes v.File)
+                        let refusal = refusalOf v.Family (document.RootElement.GetProperty "body")
+
+                        Expect.stringStarts
+                            (defaultArg refusal "accepted")
+                            $"{expected}: "
+                            $"{v.Id} must be refused by the platform under its own class"
+
+                        expected
+                    | _ -> ()
+            ]
+
+            Expect.equal (set covered) (set classes) "every class the platform names has a vector here"
+        }
+
         test "the unit reader accepts canonical unit text and names the canonical text of what is not (§3.5)" {
             // The unit reject vectors pass for a reader that refuses
             // everything; this is what rules that reader out, and it uses
@@ -3979,16 +3796,48 @@ let private nonVacuityTests =
                     "N.m"
                     "mg/dL"
                 ] do
-                Expect.isNone (UnitText.violation text) $"'{text}' is canonical unit text"
+                Expect.isNone (ModelExecutionUnits.violation text) $"'{text}' is canonical unit text"
 
             for text, written in [ "s-1", "/s"; "m.kg", "kg.m"; "m.m", "m2"; "ml", "mL"; "kg/(m.s2)", "kg/m/s2" ] do
                 Expect.stringContains
-                    (defaultArg (UnitText.violation text) "")
+                    (defaultArg (ModelExecutionUnits.violation text) "")
                     $"'{written}'"
                     $"'{text}' parses and is not canonical; its unit is written '{written}'"
 
-            for text in [ "kg m"; "kilogram"; "kmin"; "10*3"; "Cel"; "[CFU]"; "{beats}/min"; "" ] do
-                Expect.isSome (UnitText.violation text) $"'{text}' is not unit text"
+            for text in
+                [
+                    "kg m"
+                    "kilogram"
+                    "kmin"
+                    "10*3"
+                    "Cel"
+                    "[CFU]"
+                    "{beats}/min"
+                    ""
+                    null
+                    "(m"
+                    "m)"
+                    "m."
+                    "m+"
+                    "[GBP"
+                    "m2147483648"
+                    "m99999999999999999999999"
+                ] do
+                Expect.isSome (ModelExecutionUnits.violation text) $"'{text}' is not unit text"
+
+            // A division inside a group is by the group's own sign.
+            Expect.stringContains
+                (defaultArg (ModelExecutionUnits.violation "m/(s/(kg.A))") "")
+                "'A.kg.m/s'"
+                "nested groups compose their signs"
+        }
+
+        test "a unit nested past any stack is read, not a crash" {
+            // The text is a stranger's: a reader that recursed into its groups
+            // would end the process here rather than fail the test.
+            let depth = 200000
+            let text = String('(', depth) + "m" + String(')', depth)
+            Expect.stringEnds (defaultArg (ModelExecutionUnits.violation text) "") "is written 'm'" "it names the metre"
         }
     ]
 

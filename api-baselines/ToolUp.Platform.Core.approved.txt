@@ -9948,6 +9948,9 @@ ToolUp.Platform.ModelExecutionTiming.SubmittedAt : System.DateTimeOffset { get }
 ToolUp.Platform.ModelExecutionUnits (class)
 ToolUp.Platform.ModelExecutionUnits.comparable(Microsoft.FSharp.Core.FSharpOption`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.String]) : System.Boolean
 ToolUp.Platform.ModelExecutionUnits.describe(Microsoft.FSharp.Core.FSharpOption`1[System.String]) : System.String
+ToolUp.Platform.ModelExecutionUnits.diagnosticRefusal(Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.Double], Microsoft.FSharp.Collections.FSharpMap`2[System.String, System.String]) : Microsoft.FSharp.Core.FSharpOption`1[System.String]
+ToolUp.Platform.ModelExecutionUnits.gateRefusal(System.String, Microsoft.FSharp.Core.FSharpOption`1[System.String]) : Microsoft.FSharp.Core.FSharpOption`1[System.String]
+ToolUp.Platform.ModelExecutionUnits.violation(System.String) : Microsoft.FSharp.Core.FSharpOption`1[System.String]
 ToolUp.Platform.ModelFitBatchSubmittedPayload (class)
 ToolUp.Platform.ModelFitBatchSubmittedPayload..ctor(System.String, System.Int32, System.String, System.String)
 ToolUp.Platform.ModelFitBatchSubmittedPayload.BatchId : System.String { get }

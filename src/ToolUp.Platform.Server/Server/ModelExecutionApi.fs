@@ -163,14 +163,17 @@ let private mapDatasetError (what: string) (e: DatasetError) : ModelExecutionRef
     | other -> ModelExecutionRefusal.StorageFailure(DatasetError.describe other)
 
 /// Parse one wire submission into a `FitRequest` under the resolved
-/// scope. `Error` on a malformed gate direction. The submitter-minted
+/// scope. `Error` on a malformed gate direction or a gate unit that is not
+/// unit text. The submitter-minted
 /// `SpecHash` is carried verbatim (opacity — never re-derived).
 let private toFitRequest (scopeId: string) (s: ModelExecutionFitSubmission) : Result<FitRequest, string> =
     let gates =
         s.Gates
         |> List.map (fun g ->
-            match GateDirection.parse g.Direction with
-            | Some d ->
+            match GateDirection.parse g.Direction, ModelExecutionUnits.gateRefusal g.Name g.Unit with
+            | None, _ -> Error $"gate '{g.Name}' has unknown direction '{g.Direction}' (expected AtLeast/AtMost)"
+            | _, Some refusal -> Error refusal
+            | Some d, None ->
                 Ok {
                     Name = g.Name
                     Threshold = g.Threshold
@@ -178,8 +181,7 @@ let private toFitRequest (scopeId: string) (s: ModelExecutionFitSubmission) : Re
                     // to the unit the provider reports (`Gate.evaluate`).
                     Unit = g.Unit
                     Direction = d
-                }
-            | None -> Error $"gate '{g.Name}' has unknown direction '{g.Direction}' (expected AtLeast/AtMost)")
+                })
 
     match
         gates

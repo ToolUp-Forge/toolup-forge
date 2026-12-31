@@ -453,11 +453,12 @@ module ModelFitWorkSpec =
                             }
                             |> Result.mapError (fun e -> $"in 'gates': %s{e}")
 
-                        match GateDirection.parse direction with
-                        | None ->
+                        match GateDirection.parse direction, ModelExecutionUnits.gateRefusal name unit with
+                        | None, _ ->
                             return!
                                 Error $"gate '%s{name}' has direction '%s{direction}'; expected one of AtLeast, AtMost"
-                        | Some _ ->
+                        | _, Some refusal -> return! Error refusal
+                        | Some _, None ->
                             return {
                                 ModelFitWireGate.Name = name
                                 ModelFitWireGate.Threshold = threshold
@@ -572,14 +573,8 @@ module ModelFitWorkSpec =
             let! durationMs = requireInt64 root "durationMs"
             let! costUnits = requireNumber root "costUnits"
 
-            // A unit for a diagnostic the worker did not report says nothing
-            // about anything it measured.
-            match
-                diagnosticUnits
-                |> Map.tryFindKey (fun name _ -> not (diagnostics.ContainsKey name))
-            with
-            | Some orphan ->
-                return! Error $"field 'diagnosticUnits' names '%s{orphan}', which is not a member of 'diagnostics'"
+            match ModelExecutionUnits.diagnosticRefusal diagnostics diagnosticUnits with
+            | Some refusal -> return! Error refusal
             | None ->
                 return {
                     ModelFitArtifactDescriptor.Envelope = envelope

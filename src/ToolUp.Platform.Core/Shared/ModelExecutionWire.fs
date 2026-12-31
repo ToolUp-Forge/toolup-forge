@@ -260,8 +260,334 @@ type ModelExecutionRefusal =
     /// same positional reason as the case before it.
     | ProviderRefused of ModelExecutionProviderRefusal
 
-/// The one rule every gate-evaluating path applies to units.
+/// The reader of unit text: the specification's grammar and vocabulary, and
+/// the one canonical text of the unit a text names.
+///
+/// A text arrives from outside the platform, so the reader holds its open
+/// groups in a list and never recurses into them: nesting costs memory in
+/// proportion to the text, and no text can exhaust the stack.
+module private ModelExecutionUnitReader =
+
+    /// The largest magnitude an exponent may be written with.
+    [<Literal>]
+    let private MaxExponent = 2147483647L
+
+    /// Whether an admitted atom takes a prefix, or `None` where the token is
+    /// not one.
+    let private namedAtom (token: string) : bool option =
+        match token with
+        | "m"
+        | "g"
+        | "s"
+        | "A"
+        | "K"
+        | "mol"
+        | "cd"
+        | "rad"
+        | "sr"
+        | "Hz"
+        | "N"
+        | "Pa"
+        | "J"
+        | "W"
+        | "C"
+        | "V"
+        | "F"
+        | "Ohm"
+        | "S"
+        | "Wb"
+        | "T"
+        | "H"
+        | "lm"
+        | "lx"
+        | "Bq"
+        | "Gy"
+        | "Sv"
+        | "kat"
+        | "L"
+        | "t"
+        | "bar" -> Some true
+        | "min"
+        | "h"
+        | "d"
+        | "wk"
+        | "a"
+        | "%"
+        | "[ppm]"
+        | "[ppb]"
+        | "[in_i]"
+        | "[ft_i]"
+        | "[yd_i]"
+        | "[mi_i]"
+        | "[lb_av]"
+        | "[oz_av]" -> Some false
+        | _ -> None
+
+    /// `da` ahead of `d`, so the longer prefix is tried first.
+    let private prefixes = [
+        "da"
+        "Y"
+        "Z"
+        "E"
+        "P"
+        "T"
+        "G"
+        "M"
+        "k"
+        "h"
+        "d"
+        "c"
+        "m"
+        "u"
+        "n"
+        "p"
+        "f"
+        "a"
+        "z"
+        "y"
+    ]
+
+    /// An ISO 4217 alphabetic code in brackets. The shape is checked, not
+    /// membership of the current list, and the arbitrary units that share the
+    /// shape are not currencies.
+    let private isCurrency (token: string) =
+        let isCapital (c: char) = c >= 'A' && c <= 'Z'
+
+        token.Length = 5
+        && token[0] = '['
+        && isCapital token[1]
+        && isCapital token[2]
+        && isCapital token[3]
+        && token[4] = ']'
+        && (match token with
+            | "[CFU]"
+            | "[PFU]"
+            | "[FFU]"
+            | "[BAU]"
+            | "[PNU]"
+            | "[FEU]"
+            | "[ELU]" -> false
+            | _ -> true)
+
+    let private atom (token: string) : bool option =
+        if isCurrency token then Some true else namedAtom token
+
+    let private alias (token: string) = if token = "l" then "L" else token
+
+    /// A token as `(atom, prefix)`: a whole atom first, and prefix and atom
+    /// only when it is not one. The first prefix that leaves an atom decides,
+    /// so a prefix on an atom that takes none is not admitted.
+    let private factorOf (token: string) : (string * string) option =
+        let whole = alias token
+
+        if (atom whole).IsSome then
+            Some(whole, "")
+        else
+            prefixes
+            |> List.tryPick (fun prefix ->
+                if token.Length > prefix.Length && token.Substring(0, prefix.Length) = prefix then
+                    let rest = alias (token.Substring prefix.Length)
+                    atom rest |> Option.map (fun takesPrefix -> takesPrefix, (rest, prefix))
+                else
+                    None)
+            |> Option.bind (fun (takesPrefix, factor) -> if takesPrefix then Some factor else None)
+
+    let private isDigit (c: char) = c >= '0' && c <= '9'
+
+    let private isLetter (c: char) =
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+
+    /// Where the run of characters `keep` admits, from `pos`, ends.
+    let rec private runEnd (keep: char -> bool) (text: string) (pos: int) : int =
+        if pos < text.Length && keep text[pos] then
+            runEnd keep text (pos + 1)
+        else
+            pos
+
+    /// Where the token at `pos` ends, or `None` where a bracket is not closed.
+    let rec private tokenEnd (text: string) (pos: int) : int option =
+        if pos >= text.Length then
+            Some pos
+        elif text[pos] = '[' then
+            match text.IndexOf("]", pos) with
+            | -1 -> None
+            | close -> tokenEnd text (close + 1)
+        elif isLetter text[pos] || text[pos] = '%' then
+            tokenEnd text (pos + 1)
+        else
+            Some pos
+
+    /// The exponent written at `pos` and where it ends; 1 where none is.
+    let private exponentAt (text: string) (pos: int) : Result<int64 * int, string> =
+        let negative = pos < text.Length && text[pos] = '-'
+        let signed = negative || (pos < text.Length && text[pos] = '+')
+        let first = if signed then pos + 1 else pos
+        let last = runEnd isDigit text first
+
+        if last = first then
+            if signed then
+                Error $"a sign with no exponent at {pos}"
+            else
+                Ok(1L, pos)
+        else
+            let mutable magnitude = 0L
+
+            for i in first .. last - 1 do
+                // Held just past the limit, so no run of digits overflows it.
+                magnitude <- min (magnitude * 10L + int64 (int text[i] - int '0')) (MaxExponent + 1L)
+
+            if magnitude > MaxExponent then
+                Error $"exponent out of range at {pos}"
+            else
+                Ok((if negative then -magnitude else magnitude), last)
+
+    /// The component at `pos` that is not a group, and where it ends: a
+    /// factor and its exponent, or `None` for the factor `1`.
+    let private componentAt (text: string) (pos: int) : Result<((string * string) * int64) option * int, string> =
+        if pos < text.Length && isDigit text[pos] then
+            // `10*3` and `1000` are consumed whole so they are refused whole.
+            let last = runEnd (fun c -> isDigit c || c = '*' || c = '^') text pos
+
+            if text.Substring(pos, last - pos) = "1" then
+                Ok(None, last)
+            else
+                Error $"a numeric factor at {pos}"
+        else
+            match tokenEnd text pos with
+            | None -> Error $"unclosed '[' at {pos}"
+            | Some last when last = pos -> Error $"expected a unit at {pos}"
+            | Some last ->
+                let token = text.Substring(pos, last - pos)
+
+                match factorOf token with
+                | None -> Error $"'{token}' is not an admitted unit"
+                | Some factor -> exponentAt text last |> Result.map (fun (e, next) -> Some(factor, e), next)
+
+    /// The unit's factors, `(atom, prefix) -> exponent`, merged. `.` and `/`
+    /// are left-associative with equal precedence, so a sign applies to the
+    /// one component that follows it.
+    let private read (text: string) : Result<Map<string * string, int64>, string> =
+        let mutable factors = Map.empty
+        let mutable error = None
+        let mutable finished = false
+        let mutable pos = 0
+        // The sign of each open group, innermost first, above the text's own.
+        let mutable groups = [ 1L ]
+        let mutable sign = 1L
+        let mutable expecting = true
+        // At the start of a unit, where a leading `/` may stand.
+        let mutable opening = true
+
+        while error.IsNone && not finished do
+            let group = List.head groups
+            let nested = not (List.isEmpty (List.tail groups))
+            let next = if pos < text.Length then Some text[pos] else None
+
+            match next with
+            | Some '/' when opening || not expecting ->
+                sign <- -group
+                expecting <- true
+                opening <- false
+                pos <- pos + 1
+            | Some '(' when expecting ->
+                groups <- sign :: groups
+                opening <- true
+                pos <- pos + 1
+            | _ when expecting ->
+                match componentAt text pos with
+                | Error why -> error <- Some why
+                | Ok(read, after) ->
+                    match read with
+                    | Some(factor, e) ->
+                        let already = factors |> Map.tryFind factor |> Option.defaultValue 0L
+                        factors <- factors |> Map.add factor (already + sign * e)
+                    | None -> ()
+
+                    expecting <- false
+                    opening <- false
+                    pos <- after
+            | Some '.' ->
+                sign <- group
+                expecting <- true
+                pos <- pos + 1
+            | Some ')' when nested ->
+                groups <- List.tail groups
+                pos <- pos + 1
+            | Some c -> error <- Some $"unexpected '{c}' at {pos}"
+            | None when nested -> error <- Some $"unclosed '(' at {pos}"
+            | None -> finished <- true
+
+        match error with
+        | Some why -> Error why
+        | None -> Ok factors
+
+    /// The one text of a unit's factors. The map's own order is the
+    /// specification's: by atom, then by prefix, ordinally.
+    let private render (factors: Map<string * string, int64>) : string =
+        let token ((atom, prefix), e: int64) =
+            let magnitude = abs e
+            prefix + atom + (if magnitude = 1L then "" else string magnitude)
+
+        let present = factors |> Map.toList |> List.filter (fun (_, e) -> e <> 0L)
+        let up = present |> List.filter (fun (_, e) -> e > 0L) |> List.map token
+        let down = present |> List.filter (fun (_, e) -> e < 0L) |> List.map token
+
+        if List.isEmpty present then
+            "1"
+        else
+            String.concat "." up + (down |> List.map (fun t -> "/" + t) |> String.concat "")
+
+    /// The canonical text of the unit `text` names, or why it names none.
+    let canonicalOf (text: string) : Result<string, string> =
+        if String.IsNullOrEmpty text then
+            Error "it is empty"
+        else
+            read text |> Result.map render
+
+/// The rules every path that carries a unit applies: what unit text is, and
+/// when a gate may be evaluated.
 module ModelExecutionUnits =
+    /// Why a text is not unit text, or `None` when it is. Unit text is the
+    /// canonical text of an admitted unit, so a text that names a unit in
+    /// another spelling is refused too, naming the text it should have been:
+    /// units are compared by text, and one unit with two texts would compare
+    /// unequal to itself.
+    let violation (text: string) : string option =
+        match ModelExecutionUnitReader.canonicalOf text with
+        | Error why -> Some $"'{text}' is not a unit: {why}"
+        | Ok canonical when canonical = text -> None
+        | Ok canonical -> Some $"'{text}' is not canonical unit text; the unit is written '{canonical}'"
+
+    /// Why a gate's unit is refused, led by the specification's reject class
+    /// and naming the gate and the text; `None` where the gate states no unit
+    /// or states unit text.
+    let gateRefusal (gate: string) (unit: string option) : string option =
+        unit
+        |> Option.bind violation
+        |> Option.map (fun why -> $"submission-gate-unit-invalid: the unit of gate '{gate}': {why}")
+
+    /// Why the units an outcome states for its diagnostics are refused, led by
+    /// the specification's reject class and naming the diagnostic and the
+    /// text; `None` where every one is unit text for a diagnostic the outcome
+    /// reports.
+    let diagnosticRefusal (diagnostics: Map<string, float>) (units: Map<string, string>) : string option =
+        let invalid =
+            units
+            |> Map.tryPick (fun name unit ->
+                violation unit
+                |> Option.map (fun why -> $"outcome-diagnostic-unit-invalid: the unit of diagnostic '{name}': {why}"))
+
+        match invalid with
+        | Some _ -> invalid
+        | None ->
+            units
+            |> Map.tryPick (fun name unit ->
+                if diagnostics.ContainsKey name then
+                    None
+                else
+                    Some
+                        $"outcome-diagnostic-unit-orphan: the unit '{unit}' is stated for '{name}', which is not a member of the diagnostics")
+
     /// A gate may be evaluated only where its unit and the unit reported for
     /// its diagnostic are the same text, or both absent. Text equality is the
     /// whole comparison: two texts name one unit exactly when they are

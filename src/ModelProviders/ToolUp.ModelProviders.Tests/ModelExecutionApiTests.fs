@@ -399,6 +399,51 @@ let private unitTests =
                 failtestf "the same gate stated in the diagnostic's unit must evaluate: %s" (ModelFitError.describe e)
         }
 
+        testCaseAsync "a submission whose gate states no admitted unit is refused by class before anything is scheduled"
+        <| async {
+            let fixture = freshFixtureWith [ UnitStatingProvider() :> IModelFitProvider ]
+
+            let api =
+                ModelExecutionApiHandler.modelExecutionApi (ctxFor fixture "op-1012" false)
+
+            let gated (unit: string) = {
+                submission 1012L with
+                    ProviderKind = UnitStatingProvider.Kind
+                    Gates = [
+                        {
+                            Name = "mean"
+                            Threshold = 0.0
+                            Unit = Some unit
+                            Direction = "AtLeast"
+                        }
+                    ]
+            }
+
+            // One that does not parse, one that parses and is not canonical.
+            for unit in [ "kilogram"; "s-1"; "" ] do
+                for label, submit in
+                    [
+                        "single", (fun () -> api.SubmitFit(gated unit))
+                        "batch",
+                        (fun () ->
+                            api.SubmitFitBatch {
+                                BatchId = "wave-1012"
+                                Items = [ gated "1"; gated unit ]
+                            })
+                    ] do
+                    match! submit () with
+                    | Error(ModelExecutionRefusal.InvalidSubmission reason) ->
+                        Expect.stringStarts reason "submission-gate-unit-invalid: " $"{label}: the class leads"
+                        Expect.stringContains reason "gate 'mean'" $"{label}: the gate is named"
+                        Expect.stringContains reason $"'{unit}'" $"{label}: and so is the text"
+                    | other -> failtestf "%s: a gate in '%s' must be refused; got %A" label unit other
+
+            Expect.isEmpty fixture.Audit.Events "nothing was submitted, so nothing was audited"
+
+            let! accepted = api.SubmitFit(gated "1")
+            okv "the same submission in unit text" accepted |> ignore
+        }
+
         testCaseAsync "a unit-bearing outcome keeps its units through registration, storage and the wire"
         <| async {
             let fixture = freshFixtureWith [ UnitStatingProvider() :> IModelFitProvider ]

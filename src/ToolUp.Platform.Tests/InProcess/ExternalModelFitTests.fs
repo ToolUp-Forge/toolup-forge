@@ -474,19 +474,20 @@ let private withProgress (sink: IJobProgressSink) (jobId: JobId) (scopeId: strin
 
 // ── 450.A — the work-spec convention ─────────────────────────────────────
 
+/// The vintage the convention's payloads name.
+let private contentRef: DatasetContentRef = {
+    ScopeId = "scope-fit"
+    DatasetId = "observations"
+    Version = 3
+    ContentHash = "deadbeef"
+    Format = "parquet"
+    RowCount = 1200L
+}
+
 let private conventionTests =
     testList "450.A — the modelfit/v1 work-spec convention" [
         testCase "the rendered payload is the exact JSON the contract document specifies"
         <| fun _ ->
-            let contentRef = {
-                ScopeId = "scope-fit"
-                DatasetId = "observations"
-                Version = 3
-                ContentHash = "deadbeef"
-                Format = "parquet"
-                RowCount = 1200L
-            }
-
             let request =
                 requestFor "scope-fit" 3 [
                     {
@@ -599,15 +600,6 @@ let private conventionTests =
 
         testCase "Phase 1011 — a gate's unit is written only when it states one, and survives the parser"
         <| fun _ ->
-            let contentRef = {
-                ScopeId = "scope-fit"
-                DatasetId = "observations"
-                Version = 3
-                ContentHash = "deadbeef"
-                Format = "parquet"
-                RowCount = 1200L
-            }
-
             let request =
                 requestFor "scope-fit" 3 [
                     {
@@ -655,6 +647,44 @@ let private conventionTests =
                 ((ModelFitWorkSpec.renderDescriptor goodDescriptor).Contains "diagnosticUnits")
                 "a descriptor stating no units is written exactly as before units could be stated"
 
+        testCase "a payload gate whose unit is not unit text is refused by the specification's class"
+        <| fun _ ->
+            let request =
+                requestFor "scope-fit" 3 [
+                    {
+                        Name = "rmse"
+                        Threshold = 0.5
+                        Unit = Some "kilogram"
+                        Direction = GateDirection.AtMost
+                    }
+                ]
+
+            let text =
+                ModelFitWorkSpec.renderPayload (ModelFitWorkSpec.ofRequest contentRef Map.empty request)
+
+            match ModelFitWorkSpec.parsePayload text with
+            | Ok _ -> failtest "a gate in no admitted unit must not be read"
+            | Error e ->
+                Expect.stringStarts e "submission-gate-unit-invalid: " "the class leads"
+                Expect.stringContains e "gate 'rmse'" "the gate is named"
+                Expect.stringContains e "'kilogram'" "and so is the text"
+
+        testCase "a descriptor whose diagnostic unit is not unit text is refused by the specification's class"
+        <| fun _ ->
+            // One that does not parse, one that parses and is not canonical.
+            for unit in [ "c GBP"; "m.kg" ] do
+                let descriptor = {
+                    goodDescriptor with
+                        ModelFitArtifactDescriptor.DiagnosticUnits = Map [ "converged", "1"; "rmse", unit ]
+                }
+
+                match ModelFitWorkSpec.parseDescriptor (ModelFitWorkSpec.renderDescriptor descriptor) with
+                | Ok _ -> failtestf "a diagnostic in '%s' must not be read" unit
+                | Error e ->
+                    Expect.stringStarts e "outcome-diagnostic-unit-invalid: " "the class leads"
+                    Expect.stringContains e "diagnostic 'rmse'" "the diagnostic is named"
+                    Expect.stringContains e $"'{unit}'" "and so is the text"
+
         testCase "Phase 1011 — a unit for a diagnostic the worker did not report is refused by name"
         <| fun _ ->
             let orphan = {
@@ -664,7 +694,10 @@ let private conventionTests =
 
             match ModelFitWorkSpec.parseDescriptor (ModelFitWorkSpec.renderDescriptor orphan) with
             | Ok _ -> failtest "a unit naming no reported diagnostic must not be read"
-            | Error e -> Expect.stringContains e "'mae'" "the refusal names the orphaned unit"
+            | Error e ->
+                Expect.stringStarts e "outcome-diagnostic-unit-orphan: " "the class leads"
+                Expect.stringContains e "'mae'" "the refusal names the diagnostic nobody reported"
+                Expect.stringContains e "'kg'" "and the unit stated for it"
     ]
 
 // ── 450.A — envelope-version refusal ─────────────────────────────────────
@@ -1004,8 +1037,8 @@ let private endToEndTests =
 
 // ── Phase 1011 — the gate rule against a worker's reported units ─────────
 
-/// Run one fit against a stub worker that reports `rmse` in kilograms.
-let private fitAgainstKilograms (gateUnit: string option) = async {
+/// Run one fit against a stub worker that states `units` for its diagnostics.
+let private fitAgainst (units: Map<string, string>) (gateUnit: string option) = async {
     use dir = TempDir.create "fit-ext"
     let! datasets, version = seededDatasets dir "scope-fit"
 
@@ -1017,7 +1050,7 @@ let private fitAgainstKilograms (gateUnit: string option) = async {
 
     let descriptor = {
         goodDescriptor with
-            ModelFitArtifactDescriptor.DiagnosticUnits = Map [ "rmse", "kg" ]
+            ModelFitArtifactDescriptor.DiagnosticUnits = units
     }
 
     use worker = startWorker (fun () -> ModelFitWorkSpec.renderDescriptor descriptor) 1
@@ -1048,6 +1081,8 @@ let private fitAgainstKilograms (gateUnit: string option) = async {
 
     return! provider.FitExternally(requestFor "scope-fit" version.Version [ gate ])
 }
+
+let private fitAgainstKilograms = fitAgainst (Map [ "rmse", "kg" ])
 
 let private unitRuleTests =
     testList "Phase 1011 — the external provider holds a gate to its diagnostic's unit" [
@@ -1083,6 +1118,20 @@ let private unitRuleTests =
                         (ExternalFitFailure.isRetriable (ExternalFitFailure.GateUnitMismatch mismatch))
                         "and is terminal — the worker reports the units it reports"
                 | other -> failtestf "a %A gate against a kg diagnostic must be refused; got %A" gateUnit other
+        }
+
+        testCaseAsync "a worker's outcome in no admitted unit, or for no diagnostic, is refused once and for all"
+        <| async {
+            for units, refusalClass in
+                [
+                    Map [ "rmse", "kilogram" ], "outcome-diagnostic-unit-invalid"
+                    Map [ "mae", "kg" ], "outcome-diagnostic-unit-orphan"
+                ] do
+                match! fitAgainst units None with
+                | Error(ExternalFitFailure.MalformedArtifact reason as failure) ->
+                    Expect.stringStarts reason $"{refusalClass}: " "the outcome is refused by the specification's class"
+                    Expect.isFalse (ExternalFitFailure.isRetriable failure) "and is terminal"
+                | other -> failtestf "units %A must be refused; got %A" units other
         }
     ]
 
