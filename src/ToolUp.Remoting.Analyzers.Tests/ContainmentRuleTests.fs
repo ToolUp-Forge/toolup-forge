@@ -81,6 +81,45 @@ let main argv =
     run () |> Async.RunSynchronously
 """
 
+// ── TUA005 ───────────────────────────────────────────────────────────
+
+let private bareJsonOptions =
+    """module Demo
+open System.Text.Json
+let a = new JsonSerializerOptions()
+let b = JsonSerializerOptions()
+let c = System.Text.Json.JsonSerializerOptions(WriteIndented = true)
+let d = new System.Text.Json.JsonSerializerOptions(PropertyNamingPolicy = JsonNamingPolicy.CamelCase)
+type Exporter() =
+    interface System.IDisposable with
+        member _.Dispose() =
+            ignore (JsonSerializer.Serialize(1, JsonSerializerOptions()))
+        member _.Export() = async {
+            if true then
+                return []
+            else
+                let json = JsonSerializer.Serialize(1, JsonSerializerOptions())
+                return [ json ]
+        }
+"""
+
+let private sanctionedJsonOptions =
+    """module Demo
+open System.Text.Json
+let a = PlatformJson.options
+let b = JsonSerializerOptions(PlatformJson.options)
+let c = JsonSerializerOptions(PlatformJson.options, WriteIndented = true)
+let d = new System.Text.Json.JsonSerializerOptions(PlatformJson.options, WriteIndented = true)
+let e = FableConverters.create ()
+let f = JsonSerializerOptions(FableConverters.create ())
+
+module FableConverters =
+    let create () = JsonSerializerOptions()
+
+module PlatformJson =
+    let options = JsonSerializerOptions()
+"""
+
 let private ruleTests =
     testList "Phase 776 — TUA001–TUA003" [
         test "TUA001 fires on hand resolution from request services and from a provider" {
@@ -105,6 +144,36 @@ let private ruleTests =
 
         test "TUA003 is silent inside an [<EntryPoint>]" {
             Expect.isEmpty (codes blockingAtEntryPoint) "a program's entry point may block"
+        }
+
+        test "TUA005 fires on bare JsonSerializerOptions constructions" {
+            Expect.equal
+                (codes bareJsonOptions)
+                [ "TUA005"; "TUA005"; "TUA005"; "TUA005"; "TUA005"; "TUA005" ]
+                "new, new-less, qualified, property-setter, interface and async-CE forms"
+        }
+
+        test "TUA005 is silent when seeded from PlatformJson or FableConverters, or inside their definitions" {
+            Expect.isEmpty
+                (codes sanctionedJsonOptions)
+                "PlatformJson.options, FableConverters and their definitions are sanctioned"
+        }
+
+        test "TUA005 message is a Warning that names both sanctioned forms" {
+            let message =
+                ContainmentRules.toMessage {
+                    Code = "TUA005"
+                    Range = Range.range0
+                }
+
+            Expect.equal message.Severity Severity.Warning "warning in the editor"
+            Expect.stringContains message.Message "Sanctioned form" "the fix travels with the finding"
+            Expect.stringContains message.Message "PlatformJson.options" "names the canonical singleton"
+
+            Expect.stringContains
+                message.Message
+                "JsonSerializerOptions(PlatformJson.options, WriteIndented = true)"
+                "names the copy-with-override form"
         }
 
         test "a TUA message is a Warning that names the sanctioned form" {

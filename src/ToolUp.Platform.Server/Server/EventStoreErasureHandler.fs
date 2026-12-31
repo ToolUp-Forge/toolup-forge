@@ -4,6 +4,7 @@ open System.Text
 open System.Text.Json
 open ToolUp.Platform
 open ToolUp.Platform.Audit.IDataExporter
+open ToolUp.Remoting.Json.SystemTextJson
 
 // ─── Phase 9h — event-store DSR adapter ──────────────────────────────
 //
@@ -23,8 +24,6 @@ open ToolUp.Platform.Audit.IDataExporter
 [<Literal>]
 let private HandlerName = "events"
 
-let private jsonOptions = JsonSerializerOptions(WriteIndented = false)
-
 /// `IDataExporter` for the event store. Streams every event in the
 /// caller's scope whose payload names the subject as one JSON segment.
 /// Scope isolation is inherited from `IEventStore.ReadAll scopeId`.
@@ -43,7 +42,7 @@ type EventStoreExporter(eventStore: IEventStore) =
                 if List.isEmpty matched then
                     return []
                 else
-                    let json = JsonSerializer.Serialize(matched, jsonOptions)
+                    let json = JsonSerializer.Serialize(matched, PlatformJson.options)
 
                     return [
                         {

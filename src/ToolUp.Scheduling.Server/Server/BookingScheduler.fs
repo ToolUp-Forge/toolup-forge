@@ -14,6 +14,7 @@ open ToolUp.Scheduling.SchedulingApi
 open ToolUp.Platform.Infra
 open ToolUp.Platform.Jobs
 open ToolUp.Platform.Compose
+open ToolUp.Remoting.Json.SystemTextJson
 
 // ─── Default IBookingScheduler implementation ─────────────────────
 //
@@ -77,13 +78,8 @@ let exceptionRegistration: EntityRegistration<AvailabilityException> =
 
 // ─── JSON serialisation for event payloads ────────────────────────
 
-let private jsonOptions =
-    let o = JsonSerializerOptions()
-    o.PropertyNamingPolicy <- null
-    o
-
 let private serializePayload (payload: 'T) : string =
-    JsonSerializer.Serialize(payload, jsonOptions)
+    JsonSerializer.Serialize(payload, PlatformJson.options)
 
 let private writeEvent (eventStore: IEventStore) (scopeId: string) (eventType: string) (payload: 'T) : Async<unit> = async {
     let evt: ModuleEvent = {
