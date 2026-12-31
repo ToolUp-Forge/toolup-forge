@@ -10,7 +10,8 @@ module ToolUp.Platform.Tests.InProcess.ToleranceTriggerTests
 //   2. Absolute, relative and zero-comparison tolerances mean what the profile says.
 //   3. `PreviousDelivery` is the latest earlier period the table holds, `DaysBefore`
 //      is exactly that many days back, and a first delivery has nothing to compare.
-//   4. A recorded gap at either period is not a move and never reads as zero.
+//   4. A recorded gap at either period is not a move and never reads as zero; a
+//      figure summed to a level is the sum of the cells that state one.
 //   5. The same moves are not enqueued twice, whichever facts state them.
 //   6. Every refusal is logged with the run key and the table, and reaches no commit.
 //   7. An undeclared table or metric refuses at compose.
@@ -547,6 +548,10 @@ let private figure (value: decimal) = Scalar(DecimalText.ofDecimal value)
 /// A site's revenue and visits.
 let private site (region: string) (name: string) (revenue: decimal) (visits: decimal) =
     [ region; name ], [ Revenue, figure revenue; Visits, figure visits; Score, figure 1m ]
+
+/// A site whose revenue is a recorded gap, its visits stated.
+let private closed (region: string) (name: string) (visits: decimal) =
+    [ region; name ], [ Revenue, Absent "closed"; Visits, figure visits; Score, figure 1m ]
 
 /// The mark a derived move names a period by.
 let private periodMark (n: int) =
@@ -1341,6 +1346,184 @@ let private derivedTests =
         }
     ]
 
+// ─── A sum over recorded gaps ─────────────────────────────────────────
+
+let private sparseTests =
+    let byRegion = ToleranceFigure.RollUp "region"
+    let perVisit = ToleranceFigure.Ratio(Visits, Some "region")
+
+    let firedOnce (world: World) (figure: string) (why: string) =
+        match world.Fired with
+        | [ _, registration ] ->
+            Expect.equal
+                (moved registration)
+                [ sprintf "move:%s:%s:north:%s->%s" Sales figure (periodMark 1) (periodMark 2) ]
+                why
+        | fired -> failtestf "expected one firing, got %d" fired.Length
+
+    let undefinedFor (world: World) (reason: string) (n: int) =
+        Expect.isEmpty world.Fired "an undefined figure did not move"
+        Expect.isEmpty world.Warnings "not a refusal"
+        let at = (Instant.toDateTime (day n).From).ToString "o"
+
+        Expect.exists
+            world.Infos
+            (fun line -> line.Contains(sprintf "north did not move: %s at %s" reason at))
+            (sprintf "the log says why, and at which period: %A" world.Infos)
+
+    /// The current revenue facts of two days: leeds from ten to thirty, york a gap.
+    let heads () = async {
+        let world = World []
+        do! deliverSales world 1 'a' [ site "north" "leeds" 10m 1m; closed "north" "york" 1m ]
+        do! deliverSales world 2 'b' [ site "north" "leeds" 30m 1m; closed "north" "york" 1m ]
+
+        match!
+            world.Facts.Query(
+                TestScope.resolved scopeId,
+                {
+                    FactQuery.all with
+                        Metric = Some(MetricRef Revenue)
+                }
+            )
+        with
+        | Ok facts -> return facts
+        | Error fault -> return failtestf "the facts could not be read: %s" (FactStoreError.describe fault)
+    }
+
+    let levels = [ "region"; "site" ]
+
+    testList "a sum over recorded gaps" [
+
+        testCaseAsync "a roll-up fires on the move of the cells that state a figure, beside one that records a gap"
+        <| async {
+            let world = World [ salesTrigger byRegion (Tolerance.Absolute 5m) ]
+            do! deliverSales world 1 'a' [ site "north" "leeds" 10m 1m; closed "north" "york" 1m ]
+            do! deliverSales world 2 'b' [ site "north" "leeds" 20m 1m; closed "north" "york" 1m ]
+            firedOnce world "revenue summed to region" "leeds moved by ten, and york states nothing at either"
+            Expect.hasLength world.Infos 1 "only the first delivery had nothing to compare"
+        }
+
+        testCaseAsync "a roll-up within its tolerance does not fire beside a gap"
+        <| async {
+            let world = World [ salesTrigger byRegion (Tolerance.Absolute 5m) ]
+            do! deliverSales world 1 'a' [ site "north" "leeds" 10m 1m; closed "north" "york" 1m ]
+            do! deliverSales world 2 'b' [ site "north" "leeds" 14m 1m; closed "north" "york" 1m ]
+            Expect.isEmpty world.Fired "a move of four"
+        }
+
+        testCaseAsync "a roll-up does not fire when the cells beside a gap move in opposite directions"
+        <| async {
+            let world = World [ salesTrigger byRegion (Tolerance.Absolute 5m) ]
+
+            do!
+                deliverSales world 1 'a' [
+                    site "north" "leeds" 10m 1m
+                    site "north" "hull" 20m 1m
+                    closed "north" "york" 1m
+                ]
+
+            do!
+                deliverSales world 2 'b' [
+                    site "north" "leeds" 20m 1m
+                    site "north" "hull" 10m 1m
+                    closed "north" "york" 1m
+                ]
+
+            Expect.isEmpty world.Fired "the total did not move"
+            Expect.isEmpty world.Warnings "not a refusal"
+        }
+
+        testCaseAsync "a cell that turns into a gap leaves the sum as a cell with no fact does"
+        <| async {
+            let fired (second: (string list * (string * FactValue) list) list) = async {
+                let world = World [ salesTrigger byRegion (Tolerance.Absolute 5m) ]
+                do! deliverSales world 1 'a' [ site "north" "leeds" 10m 1m; site "north" "york" 10m 1m ]
+                do! deliverSales world 2 'b' second
+                firedOnce world "revenue summed to region" "the sum of what is stated went from twenty to ten"
+            }
+
+            do! fired [ site "north" "leeds" 10m 1m; closed "north" "york" 1m ]
+            do! fired [ site "north" "leeds" 10m 1m ]
+        }
+
+        testCaseAsync
+            "a roll-up whose every cell records a gap at the newest period is no move, and the reading says so"
+        <| async {
+            let world = World [ salesTrigger byRegion (Tolerance.Absolute 0m) ]
+            do! deliverSales world 1 'a' [ site "north" "leeds" 10m 1m; site "north" "york" 10m 1m ]
+            do! deliverSales world 2 'b' [ closed "north" "leeds" 1m; closed "north" "york" 1m ]
+            undefinedFor world "its metric 'revenue' is absent (a gap is recorded)" 2
+        }
+
+        testCaseAsync
+            "a roll-up whose every cell records a gap at the compared period is no move, and the reading says so"
+        <| async {
+            let world = World [ salesTrigger byRegion (Tolerance.Absolute 0m) ]
+            do! deliverSales world 1 'a' [ closed "north" "leeds" 1m; closed "north" "york" 1m ]
+            do! deliverSales world 2 'b' [ site "north" "leeds" 10m 1m; site "north" "york" 10m 1m ]
+            undefinedFor world "its metric 'revenue' is absent (a gap is recorded)" 1
+        }
+
+        testCaseAsync "a ratio of sums divides the cells that state each, beside gaps in either"
+        <| async {
+            let uncounted (name: string) (revenue: decimal) =
+                [ "north"; name ], [ Revenue, figure revenue; Visits, Absent "not counted"; Score, figure 1m ]
+
+            let world = World [ salesTrigger perVisit (Tolerance.Absolute 1m) ]
+
+            do! deliverSales world 1 'a' [ site "north" "leeds" 10m 2m; closed "north" "york" 2m; uncounted "hull" 10m ]
+
+            do! deliverSales world 2 'b' [ site "north" "leeds" 30m 2m; closed "north" "york" 2m; uncounted "hull" 10m ]
+
+            firedOnce world "revenue over visits, each summed to region" "twenty over four to forty over four"
+        }
+
+        testCaseAsync "a ratio whose numerator no cell states is no move, and the reading says so"
+        <| async {
+            let world = World [ salesTrigger perVisit (Tolerance.Absolute 0m) ]
+            do! deliverSales world 1 'a' [ site "north" "leeds" 10m 2m ]
+            do! deliverSales world 2 'b' [ closed "north" "leeds" 2m ]
+            undefinedFor world "its metric 'revenue' is absent (a gap is recorded)" 2
+        }
+
+        testCaseAsync "a move over a sum names the facts it sums, and none that records a gap"
+        <| async {
+            let! heads = heads ()
+
+            match ToleranceTrigger.read (salesTrigger byRegion (Tolerance.Absolute 5m)) levels heads with
+            | ToleranceReading.Compared([ move ], []) ->
+                Expect.equal (move.FromValue, move.ToValue) (10m, 30m) "leeds alone"
+
+                Expect.equal
+                    (move.From @ move.To |> List.map _.Subject.Path)
+                    [ [ "north"; "leeds" ]; [ "north"; "leeds" ] ]
+                    "york states nothing, so it is not read from"
+            | reading -> failtestf "expected one move, got %A" reading
+        }
+
+        testCaseAsync "a sum over a value that is neither a number nor a gap is no figure, and the reading says so"
+        <| async {
+            let! heads = heads ()
+
+            let ranged =
+                heads
+                |> List.map (fun fact ->
+                    if fact.Value.IsAbsent then
+                        {
+                            fact with
+                                Value = Interval(DecimalText.ofDecimal 1m, DecimalText.ofDecimal 2m)
+                        }
+                    else
+                        fact)
+
+            match ToleranceTrigger.read (salesTrigger byRegion (Tolerance.Absolute 5m)) levels ranged with
+            | ToleranceReading.Compared([], undefined) ->
+                Expect.hasLength undefined 2 "at each period"
+                Expect.all undefined _.Contains("is not a single number in every cell") "why"
+            | reading -> failtestf "expected no move, got %A" reading
+        }
+    ]
+
 // ─── Composition ──────────────────────────────────────────────────────
 
 let private factApp () : ServerApp =
@@ -2040,6 +2223,7 @@ let tests =
         movesTests
         refusalTests
         derivedTests
+        sparseTests
         compositionTests
         historyTests
         readTests

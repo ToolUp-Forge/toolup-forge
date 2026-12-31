@@ -244,7 +244,8 @@ type ToleranceFigure =
     /// Each subject's own figure of the trigger's metric, cell by cell.
     | Cell
     /// The metric summed to `level`: one figure per subject at that level, the
-    /// sum of the cells beneath it.
+    /// sum of the cells beneath it that state one. A cell recording a gap adds
+    /// nothing, and a subject whose every cell records one has no figure.
     | RollUp of level: string
     /// The metric over `denominator`, another scalar column of the table: cell by
     /// cell when `level` is `None`, otherwise the sum of each to `level`, divided.
@@ -278,8 +279,8 @@ type ToleranceMove = {
     /// names one.
     Subject: string
     /// The facts the compared figure is read from: a cell's one fact, or every
-    /// cell a derived figure sums, a ratio's numerator cells before its
-    /// denominator's. Never empty, and all of the compared period.
+    /// cell a derived figure sums (none that records a gap), a ratio's numerator
+    /// cells before its denominator's. Never empty, and all of the compared period.
     From: Fact list
     /// The facts the newest figure is read from, as `From` is.
     To: Fact list
@@ -296,7 +297,8 @@ type ToleranceReading =
     | NothingToCompare of reason: string
     /// The subjects beyond the tolerance, none when nothing is; and each selected
     /// subject whose figure is undefined at either period, a sentence saying why
-    /// (a ratio's zero or absent denominator). An undefined figure did not move.
+    /// (a sum no cell states, a ratio's zero or absent denominator). An undefined
+    /// figure did not move.
     | Compared of moves: ToleranceMove list * undefined: string list
 
 /// The firing rule of `FactsComposeOptions.ToleranceTriggers`, and the decoration.
@@ -351,10 +353,12 @@ module ToleranceTrigger =
     /// ratio's denominator) over the table's hierarchy, whose level labels, from the
     /// top, are `levels`. The newest period is the newest any subject states the
     /// metric for, and each selected subject's figure is compared at that period.
-    /// A subject with no fact at either period, or a recorded gap in any cell its
-    /// figure reads, did not move: a gap is never a zero. A ratio whose denominator
-    /// is zero or absent at either period has no figure there, did not move, and the
-    /// reading says so.
+    /// A figure summed to a level is the sum of the cells that state one, whichever
+    /// they are at each period, so a cell recording a gap counts as a cell with no
+    /// fact does. A gap is never a zero: a cell figure over one, and a sum with no
+    /// cell to state it, are no figure. A subject with no figure at either period did
+    /// not move, and the reading says so of a sum no cell states and of a ratio whose
+    /// denominator is zero or absent.
     let read (trigger: ToleranceTrigger) (levels: string list) (heads: Fact list) : ToleranceReading =
         let of' (metric: string) =
             heads |> List.filter (fun fact -> fact.Metric.Value = metric)
@@ -404,13 +408,21 @@ module ToleranceTrigger =
                 |> List.groupBy groupOf
                 |> Map.ofList
 
-            /// The cells' total; none when any cell is not a figure.
-            let sum (cells: Fact list) : decimal option =
-                (Some 0m, cells)
-                ||> List.fold (fun total fact ->
-                    match total, fact.Value with
-                    | Some total, Scalar value -> Some(total + DecimalText.toDecimal value)
-                    | _ -> None)
+            /// The total of the cells that do not record a gap, with those cells, or
+            /// why there is none: every cell records one, or a cell states something
+            /// that cannot be summed.
+            let sum (cells: Fact list) : Result<decimal * Fact list, string> =
+                match cells |> List.filter (fun fact -> not fact.Value.IsAbsent) with
+                | [] -> Error "is absent (a gap is recorded)"
+                | stated ->
+                    (Ok 0m, stated)
+                    ||> List.fold (fun total fact ->
+                        total
+                        |> Result.bind (fun total ->
+                            match fact.Value with
+                            | Scalar value -> Ok(total + DecimalText.toDecimal value)
+                            | _ -> Error "is not a single number in every cell"))
+                    |> Result.map (fun total -> total, stated)
 
             let figuresAt (period: DateTime) : Map<string, Figure> =
                 let under = cellsAt denominators period
@@ -420,9 +432,11 @@ module ToleranceTrigger =
                 |> Map.toList
                 |> List.choose (fun (subject, cells) ->
                     match sum cells, denominatorOf trigger.Figure with
-                    | None, _ -> None
-                    | Some value, None -> Some(subject, Stated(value, cells))
-                    | Some value, Some denominator ->
+                    | Error why, _ when depth.IsSome ->
+                        Some(subject, Undefined(sprintf "its metric '%s' %s at %s" trigger.Metric why at))
+                    | Error _, _ -> None
+                    | Ok(value, stated), None -> Some(subject, Stated(value, stated))
+                    | Ok(value, stated), Some denominator ->
                         let undefined (why: string) =
                             Some(subject, Undefined(sprintf "its denominator '%s' %s at %s" denominator why at))
 
@@ -430,11 +444,11 @@ module ToleranceTrigger =
                         | None -> undefined "is absent (no fact states it)"
                         | Some divisors ->
                             match sum divisors with
-                            | None -> undefined "is absent (a gap is recorded)"
-                            | Some divisor when divisor = 0m -> undefined "is zero"
-                            | Some divisor ->
+                            | Error why -> undefined why
+                            | Ok(0m, _) -> undefined "is zero"
+                            | Ok(divisor, divisors) ->
                                 try
-                                    Some(subject, Stated(value / divisor, cells @ divisors))
+                                    Some(subject, Stated(value / divisor, stated @ divisors))
                                 with :? OverflowException ->
                                     Some(subject, Undefined(sprintf "its ratio at %s is beyond a decimal's range" at)))
                 |> Map.ofList
