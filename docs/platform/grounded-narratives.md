@@ -57,9 +57,9 @@ cases:
   (`2026-Q3`, `Q3 2026`) and a year from 1900 to 2199. A deployment declares its own periods, such
   as a fiscal period, where it composes the fact tier ([below](#a-hosts-own-period-labels)).
 - **It names the subject** of every Fact its row, column or entry cites: the whole readable subject
-  (`hierarchy/member>member`) or a trailing run of its members. So a product row labelled
-  `House Blend 500g Tin` keeps its row when the row's cells cite that product's Facts. A label
-  carrying no letter never names a subject.
+  (`hierarchy/member>member`) or a trailing run of its members, joined the same way or spaced
+  (`member > member`). So a product row labelled `House Blend 500g Tin` keeps its row when the
+  row's cells cite that product's Facts. A label carrying no letter never names a subject.
 
 Anything else in a key position is prose and is judged as prose. That covers a free number
 (`1250`), a currency figure (`£40`), a percentage, a month that does not exist (`2026-13`), and a
@@ -1406,9 +1406,10 @@ checks the model's citations. A withheld point leaves its cell empty, and the no
 and metric with the reason, never a day, a count or a value. A row's first cell and each column
 header are [key positions](#keys-a-period-or-a-subject-in-a-key-position-is-not-a-figure), so a
 day there is a key, and so is a subject's label, which the gate checks against the subject of the
-Facts its row or column cites. A **trend** is drawn as a table with a row per day the period holds a
-fact for and a column per subject; a gap is named by subject and reason, never by day, because a
-date in a note is prose. A chart is **not** projected into a narrative: the gate checks a chart
+Facts its row or column cites. That label is the subject's last member where no other subject in the
+table has it, and its members from the root, `A > UK`, where one does. A **trend** is drawn as a
+table with a row per day the period holds a fact for and a column per subject; a gap is named by
+subject and reason, never by day, because a date in a note is prose. A chart is **not** projected into a narrative: the gate checks a chart
 component's `factRefs` as citations with no stated value, so a drawn figure goes in a table cell,
 where its value is checked. A metric whose name contains a digit draws a table that the gate
 refuses, and annotations are refused before any read, because they would be drawn as notes.

@@ -731,15 +731,18 @@ module NarrativeGrounding =
             }
 
     /// Does `label` name `subject` (a readable subject, `hierarchy/member>member`):
-    /// the whole subject, or a trailing run of its members? A label carrying
-    /// no letter names no subject.
+    /// the whole subject, or a trailing run of its members, joined as the
+    /// subject joins them or spaced (`member > member`) as a drawn table does?
+    /// A label carrying no letter names no subject.
     let private namesSubject (label: string) (subject: string) : bool =
+        let names (l: string) =
+            subject = l
+            || subject.EndsWith(">" + l, StringComparison.Ordinal)
+            || subject.EndsWith("/" + l, StringComparison.Ordinal)
+
         let l = normalise label
 
-        l |> Seq.exists Char.IsLetter
-        && (subject = l
-            || subject.EndsWith(">" + l, StringComparison.Ordinal)
-            || subject.EndsWith("/" + l, StringComparison.Ordinal))
+        l |> Seq.exists Char.IsLetter && (names l || names (l.Replace(" > ", ">")))
 
     let private wordPattern = Regex(@"\p{L}+", RegexOptions.CultureInvariant)
 
