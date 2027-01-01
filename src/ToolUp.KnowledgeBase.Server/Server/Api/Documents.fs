@@ -1801,6 +1801,31 @@ let private recordOriginalAccessAudit (deps: KnowledgeApiDeps) (event: AuditEven
     deps.AuditLog.Record(StorageScope.auditScope deps.Scope, AuditSubject.fromSubject deps.AccessContext.Subject, event)
     |> AuditRow.orRefuse
 
+let private auditOriginalDenied (deps: KnowledgeApiDeps) (docId: string) (reason: string) : Async<unit> =
+    recordOriginalAccessAudit
+        deps
+        (KnowledgeAuditEvent.event (
+            KnowledgeOriginalRetrievalDenied {
+                UserId = deps.UserId
+                DocumentId = docId
+                ScopeId = deps.Scope.ScopeId
+                Reason = reason
+            }
+        ))
+
+let private auditOriginalRetrieved (deps: KnowledgeApiDeps) (doc: KnowledgeDocument) : Async<unit> =
+    recordOriginalAccessAudit
+        deps
+        (KnowledgeAuditEvent.event (
+            KnowledgeOriginalRetrieved {
+                UserId = deps.UserId
+                DocumentId = doc.Id
+                ScopeId = deps.Scope.ScopeId
+                SourceKind = sourceKindName doc.Source
+                FileName = doc.FileName
+            }
+        ))
+
 /// Fetch the *original* ingested document for a `docId`,
 /// optionally through a Phase 201 classification redactor.
 ///
@@ -1824,17 +1849,7 @@ let private getOriginalDocumentCore
     (docId: string)
     : Async<Result<OriginalDocument, KnowledgeBaseError>> =
     async {
-        let denied (reason: string) =
-            recordOriginalAccessAudit
-                deps
-                (KnowledgeAuditEvent.event (
-                    KnowledgeOriginalRetrievalDenied {
-                        UserId = deps.UserId
-                        DocumentId = docId
-                        ScopeId = deps.Scope.ScopeId
-                        Reason = reason
-                    }
-                ))
+        let denied = auditOriginalDenied deps docId
 
         try
             match! tryReadDocument deps docId with
@@ -1882,18 +1897,7 @@ let private getOriginalDocumentCore
                         do! denied "RedactionWithheld"
                         return Error NoOriginalAvailable
                     | Some(delivered, redactedLevels) ->
-                        do!
-                            recordOriginalAccessAudit
-                                deps
-                                (KnowledgeAuditEvent.event (
-                                    KnowledgeOriginalRetrieved {
-                                        UserId = deps.UserId
-                                        DocumentId = doc.Id
-                                        ScopeId = deps.Scope.ScopeId
-                                        SourceKind = sourceKindName doc.Source
-                                        FileName = doc.FileName
-                                    }
-                                ))
+                        do! auditOriginalRetrieved deps doc
 
                         // One value-free classification row per masked
                         // level, on this delivery only — a caller the
@@ -1981,17 +1985,7 @@ let getOriginalDelivery
             let! inlineResult = getOriginalDocument deps docId
             return inlineResult |> Result.map PreviewContent.Inline
         | Some seam ->
-            let denied (reason: string) =
-                recordOriginalAccessAudit
-                    deps
-                    (KnowledgeAuditEvent.event (
-                        KnowledgeOriginalRetrievalDenied {
-                            UserId = deps.UserId
-                            DocumentId = docId
-                            ScopeId = deps.Scope.ScopeId
-                            Reason = reason
-                        }
-                    ))
+            let denied = auditOriginalDenied deps docId
 
             try
                 match! tryReadDocument deps docId with
@@ -2040,18 +2034,7 @@ let getOriginalDelivery
 
                         match previewed with
                         | Ok target ->
-                            do!
-                                recordOriginalAccessAudit
-                                    deps
-                                    (KnowledgeAuditEvent.event (
-                                        KnowledgeOriginalRetrieved {
-                                            UserId = deps.UserId
-                                            DocumentId = doc.Id
-                                            ScopeId = deps.Scope.ScopeId
-                                            SourceKind = sourceKindName doc.Source
-                                            FileName = doc.FileName
-                                        }
-                                    ))
+                            do! auditOriginalRetrieved deps doc
 
                             return Ok target.Content
                         | Error NoOriginalAvailable ->
