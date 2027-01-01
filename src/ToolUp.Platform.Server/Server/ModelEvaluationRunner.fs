@@ -466,15 +466,11 @@ type ModelEvaluationRunner
                 | Some provider ->
                     let runId = EvaluationRun.id request.ArtifactKeyHash request.Holdout
 
-                    // The predictions vintage lands under a run-derived
-                    // dataset id, so re-evaluating the same pair appends
-                    // versions of one predictions dataset rather than
-                    // scattering new ids.
                     let scoreRequest: ScoreRequest = {
                         ScopeId = request.ScopeId
                         Artifact = artifact
                         Input = request.Holdout
-                        OutputDatasetId = "_eval-" + runId.Substring(0, 16)
+                        OutputDatasetId = EvaluationRun.predictionsDatasetId request.ArtifactKeyHash request.Holdout
                         ScoredBy = request.EvaluatedBy
                     }
 

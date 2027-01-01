@@ -141,6 +141,31 @@ module EvaluationRun =
     let id (artifactKeyHash: string) (holdout: DatasetVersionRef) : string =
         Sha256.hexOfUtf8 (canonical artifactKeyHash holdout)
 
+    [<Literal>]
+    let private PredictionsPrefix = "_eval-"
+
+    [<Literal>]
+    let private PredictionsHashLength = 16
+
+    /// The id of the dataset an evaluation of this pair stores its predictions
+    /// under, in the evaluation's scope. Re-evaluating the pair appends a
+    /// version to that one dataset. Stable: stored datasets carry it.
+    let predictionsDatasetId (artifactKeyHash: string) (holdout: DatasetVersionRef) : string =
+        PredictionsPrefix
+        + (id artifactKeyHash holdout).Substring(0, PredictionsHashLength)
+
+    /// Whether `datasetId` names a dataset an evaluation stored its predictions
+    /// in, so a caller listing a scope's datasets can leave those out. True for
+    /// datasets an earlier release stored too. It reads the id alone: a dataset
+    /// someone else gave an id of exactly the `predictionsDatasetId` form is
+    /// matched, and one whose id only starts the same way is not.
+    let isPredictionsDataset (datasetId: string) : bool =
+        datasetId.Length = PredictionsPrefix.Length + PredictionsHashLength
+        && datasetId.StartsWith(PredictionsPrefix, StringComparison.Ordinal)
+        && datasetId
+           |> Seq.skip PredictionsPrefix.Length
+           |> Seq.forall Char.IsAsciiHexDigitLower
+
     /// The run's plan, with a record written before plans existed reading as `TailHoldout`.
     let plan (run: EvaluationRun) : EvaluationPlan = EvaluationPlan.resolve run.Plan
 
