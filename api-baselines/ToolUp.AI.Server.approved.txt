@@ -940,7 +940,9 @@ ToolUp.AI.AnswerVerifier+AnswerGateMode+Tags.AnswerGateOff : System.Int32 (liter
 ToolUp.AI.AnswerVerifier+AnswerGateMode+Tags.AnswerGateStrict : System.Int32 (literal)
 ToolUp.AI.AnswerVerifier+AnswerGateModeModule (class)
 ToolUp.AI.AnswerVerifier+AnswerGateModeModule.parse(System.String) : ToolUp.AI.AnswerVerifier+AnswerGateMode
+ToolUp.AI.AnswerVerifier+AnswerGateModeModule.parse(System.String) : ToolUp.AI.AnswerVerifier+AnswerGateMode  (obsolete)
 ToolUp.AI.AnswerVerifier+AnswerGateModeModule.toString(ToolUp.AI.AnswerVerifier+AnswerGateMode) : System.String
+ToolUp.AI.AnswerVerifier+AnswerGateModeModule.tryParse(System.String) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.AI.AnswerVerifier+AnswerGateMode, System.String]
 ToolUp.AI.AnswerVerifier+AnswerProvenanceAnchors (class)
 ToolUp.AI.AnswerVerifier+AnswerProvenanceAnchors.compositionSeal(Microsoft.FSharp.Core.FSharpOption`1[System.String]) : ToolUp.Platform.IAnswerProvenanceAnchors
 ToolUp.AI.AnswerVerifier+AnswerProvenanceAnchors.fromBootVerification(ToolUp.Platform.Compose.BootVerificationResult, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Compose.SealedCompositionBinding]) : ToolUp.Platform.IAnswerProvenanceAnchors

@@ -619,6 +619,24 @@ module private Corpus =
                     (wronglyWithheld, passed))
             (0, 0)
 
+// These pin a member kept, working, until the major version that removes it.
+#nowarn "44"
+
+let private obsoleteParseTests =
+    testList "AnswerGateMode.parse" [
+        testCase "recognised modes"
+        <| fun _ ->
+            Expect.equal (AnswerGateMode.parse "annotate") AnswerGateAnnotate "annotate"
+            Expect.equal (AnswerGateMode.parse "Strict") AnswerGateStrict "case-insensitive"
+
+        testCase "unknown / null resolves to Off"
+        <| fun _ ->
+            Expect.equal (AnswerGateMode.parse "nonsense") AnswerGateOff "unknown → Off"
+            Expect.equal (AnswerGateMode.parse null) AnswerGateOff "null → Off"
+    ]
+
+#warnon "44"
+
 let tests =
     testList "Phase 523 numeric-fidelity answer gate" [
 
@@ -1195,17 +1213,39 @@ let tests =
             }
         ]
 
-        // ── Gate-mode parse round-trip ────────────────────────────────
-        testList "AnswerGateMode.parse" [
-            testCase "recognised modes"
-            <| fun _ ->
-                Expect.equal (AnswerGateMode.parse "annotate") AnswerGateAnnotate "annotate"
-                Expect.equal (AnswerGateMode.parse "Strict") AnswerGateStrict "case-insensitive"
+        // ── A gate mode read from a string ────────────────────────────
+        obsoleteParseTests
 
-            testCase "unknown / null resolves to Off"
-            <| fun _ ->
-                Expect.equal (AnswerGateMode.parse "nonsense") AnswerGateOff "unknown → Off"
-                Expect.equal (AnswerGateMode.parse null) AnswerGateOff "null → Off"
+        testList "AnswerGateMode.tryParse" [
+            test "a registered token answers its mode, whatever its case and surrounding space" {
+                for raw, mode in
+                    [
+                        "off", AnswerGateOff
+                        "annotate", AnswerGateAnnotate
+                        "strict", AnswerGateStrict
+                        "Strict", AnswerGateStrict
+                        " strict ", AnswerGateStrict
+                    ] do
+                    Expect.equal (AnswerGateMode.tryParse raw) (Ok mode) $"'{raw}'"
+            }
+
+            test "the name toString gives a mode reads back as that mode" {
+                for mode in [ AnswerGateOff; AnswerGateAnnotate; AnswerGateStrict ] do
+                    Expect.equal (AnswerGateMode.tryParse (AnswerGateMode.toString mode)) (Ok mode) $"{mode}"
+            }
+
+            test "anything else is an error naming the registered tokens" {
+                for raw in [ "strct"; "nonsense"; null; ""; "  " ] do
+                    let error = Expect.wantError (AnswerGateMode.tryParse raw) $"'{raw}' names no mode"
+
+                    for token in [ "off"; "annotate"; "strict" ] do
+                        Expect.stringContains error $"'{token}'" $"the error for '{raw}' names {token}"
+            }
+
+            test "the error carries the value it was given" {
+                let error = Expect.wantError (AnswerGateMode.tryParse "strct") "a misspelt mode"
+                Expect.stringContains error "'strct'" "the misspelt value"
+            }
         ]
 
         // ── The admissible classes ────────────────────────────────────

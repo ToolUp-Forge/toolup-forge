@@ -69,9 +69,22 @@ module AnswerGateMode =
         | AnswerGateAnnotate -> "Annotate"
         | AnswerGateStrict -> "Strict"
 
-    /// Parse a config string (`"Annotate"` / `"Strict"`, case-insensitive);
-    /// anything unrecognised — including `null` / `""` — resolves to the
-    /// safe `Off` default (GP 13).
+    /// The mode a configured string names: `off`, `annotate` or `strict`, in
+    /// any letter case and with surrounding space ignored. Anything else is an
+    /// error naming the value and the three tokens, `null` and a blank string
+    /// included: what an absent setting means is the caller's decision, and
+    /// reading it as `off` here would leave a deployment ungated unannounced.
+    let tryParse (raw: string) : Result<AnswerGateMode, string> =
+        match (raw |> Option.ofObj |> Option.defaultValue "").Trim().ToLowerInvariant() with
+        | "off" -> Ok AnswerGateOff
+        | "annotate" -> Ok AnswerGateAnnotate
+        | "strict" -> Ok AnswerGateStrict
+        | _ -> Error $"answer gate mode '%s{raw}' is not one of 'off', 'annotate' or 'strict'"
+
+    /// The mode a configured string names, with every string that names none
+    /// (a misspelt `strict`, `null` and `""` included) read as `AnswerGateOff`,
+    /// so a mistake in the setting turns the gate off and nothing says so.
+    [<Obsolete("Use AnswerGateMode.tryParse instead. Removed in a future major.")>]
     let parse (raw: string) : AnswerGateMode =
         match (raw |> Option.ofObj |> Option.defaultValue "").Trim().ToLowerInvariant() with
         | "annotate" -> AnswerGateAnnotate
