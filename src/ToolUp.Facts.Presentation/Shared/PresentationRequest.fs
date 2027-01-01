@@ -770,18 +770,28 @@ module PresentationNarrative =
         series.Points |> List.filter (fun p -> dayOf p.PeriodFrom = day)
 
     /// A display label per subject: its own member where that is unique,
-    /// its readable path where two subjects share a member.
+    /// its readable path where two subjects share a member, and its key only
+    /// where they share the path too or it has none.
     let private labels (points: FactSeriesPoint list) : Map<string, string> =
         let subjects = points |> List.distinctBy _.Subject
 
         let short (p: FactSeriesPoint) =
             p.SubjectPath |> List.tryLast |> Option.defaultValue p.Subject
 
-        let counts = subjects |> List.countBy short |> Map.ofList
+        let path (p: FactSeriesPoint) = String.concat " > " p.SubjectPath
 
-        subjects
-        |> List.map (fun p -> p.Subject, (if Map.find (short p) counts = 1 then short p else p.Subject))
-        |> Map.ofList
+        let shorts = subjects |> List.countBy short |> Map.ofList
+        let paths = subjects |> List.countBy path |> Map.ofList
+
+        let label (p: FactSeriesPoint) =
+            if Map.find (short p) shorts = 1 then
+                short p
+            elif not (List.isEmpty p.SubjectPath) && Map.find (path p) paths = 1 then
+                path p
+            else
+                p.Subject
+
+        subjects |> List.map (fun p -> p.Subject, label p) |> Map.ofList
 
     /// The cell stating `p`, citing it by the reference `cite` mints, or why
     /// it states nothing.

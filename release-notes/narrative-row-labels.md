@@ -1,0 +1,1 @@
+- narrative-row-labels (0.57.0): none — a table `PresentationNarrative` draws labels two subjects that share a last member by their readable path (`A > UK`), where it showed their subject keys, and the grounding gate reads a label spaced that way as the subject it names; a label that was already unique is unchanged.
