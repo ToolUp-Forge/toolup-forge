@@ -66,6 +66,9 @@ module ScopeResolution =
     [<Literal>]
     let internal ItemsKey = "ToolUp.ResolvedScope"
 
+    let internal ItemsTypedKey: RequestItemKey<ResolvedScope> =
+        RequestItems.create<ResolvedScope> ItemsKey
+
     /// Mint a `ResolvedScope` from the resolver's output. Internal: the
     /// middleware and the test pack are its only callers.
     let internal ofStorageScope (scope: StorageScope) : ResolvedScope = ResolvedScope.ofStorageScope scope
@@ -76,25 +79,28 @@ module ScopeResolution =
     /// middleware, and by the test pack to stand in for it.
     let internal remember (ctx: HttpContext) (scope: StorageScope) : ResolvedScope =
         let resolved = ofStorageScope scope
-        ctx.Items[ItemsKey] <- box resolved
+        RequestItems.set ctx ItemsTypedKey resolved
         resolved
 
     /// Record an ALREADY-RESOLVED scope on a context the platform builds for
     /// carried work — a background agent loop running for a job under the
-    /// scope on `JobContext.Scope` (Phase 985), or a chat turn's agent loop
-    /// running on a context built off the request it serves (Phase 990),
+    /// scope on `JobContext.Scope`, or a chat turn's agent loop
+    /// running on a context built off the request it serves,
     /// which carries the request's own resolution. It mints nothing: a
     /// `ResolvedScope` can only have come from this module or from the
     /// scheduler's carrier, so every door that reads the context through
     /// `forRequest` still reads only a scope the platform resolved, and an
     /// anonymous one stays anonymous.
-    let carry (ctx: HttpContext) (scope: ResolvedScope) : unit = ctx.Items[ItemsKey] <- box scope
+    let carry (ctx: HttpContext) (scope: ResolvedScope) : unit =
+        RequestItems.set ctx ItemsTypedKey scope
+
+    /// The scope the platform resolved for this request, or `None` when none
+    /// was stamped on the context. Internal for sibling server assemblies.
+    let internal tryForRequest (ctx: HttpContext) : ResolvedScope option = RequestItems.tryGet ctx ItemsTypedKey
 
     /// The scope the platform resolved for this request, or the explicit
     /// anonymous scope when it resolved none. This is how a fact door
     /// obtains its scope — it never reads `StorageScope` from the request
     /// items and never falls back to a user id or a literal.
     let forRequest (ctx: HttpContext) : ResolvedScope =
-        match ctx.Items.TryGetValue ItemsKey with
-        | true, (:? ResolvedScope as scope) -> scope
-        | _ -> ResolvedScope.anonymous
+        tryForRequest ctx |> Option.defaultValue ResolvedScope.anonymous

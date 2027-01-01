@@ -55,13 +55,16 @@ open ToolUp.Platform
 // alongside a render cache, steering cacheable deployments to hash mode
 // (whose header is byte-stable and needs none of this).
 
-/// Phase 156 — per-request CSP nonce: generation + the layout accessor.
+/// Per-request CSP nonce: generation + the layout accessor.
 [<RequireQualifiedAccess>]
 module Csp =
     /// `HttpContext.Items` key under which `CspMiddleware` stashes the
     /// per-request nonce in nonce mode.
     [<Literal>]
     let nonceItemKey = "ToolUp.CspNonce"
+
+    /// Typed request-item key for the per-request CSP nonce.
+    let NonceKey: RequestItemKey<string> = RequestItems.create<string> nonceItemKey
 
     /// A fresh CSP nonce — 16 cryptographically-random bytes, base64
     /// (the wire form a CSP `'nonce-…'` source and an HTML `nonce="…"`
@@ -76,12 +79,9 @@ module Csp =
     /// policy with no `'unsafe-inline'`. `None` when nonce mode is not
     /// composed (static / hash mode, or no security hardening) — a layout
     /// then omits the attribute.
-    let requestNonce (ctx: HttpContext) : string option =
-        match ctx.Items.TryGetValue nonceItemKey with
-        | true, (:? string as n) -> Some n
-        | _ -> None
+    let requestNonce (ctx: HttpContext) : string option = RequestItems.tryGet ctx NonceKey
 
-    /// Phase 156 follow-up — the full per-request nonce-mode flow as a
+    /// The full per-request nonce-mode flow as a
     /// standalone helper, so a consumer running its OWN Giraffe / ASP.NET
     /// pipeline (not the SDK composition root / `ServerApp.withCspSourceMode`)
     /// can adopt the source-mode behaviour — substitution + the load-bearing
@@ -98,7 +98,7 @@ module Csp =
     /// override wins). Returns the minted nonce.
     let applyNonceCsp (ctx: HttpContext) (template: string) (placeholder: string) : string =
         let nonce = generateNonce ()
-        ctx.Items[nonceItemKey] <- box nonce
+        RequestItems.set ctx NonceKey nonce
         let headerValue = template.Replace(placeholder, nonce)
 
         ctx.Response.OnStarting(fun () ->

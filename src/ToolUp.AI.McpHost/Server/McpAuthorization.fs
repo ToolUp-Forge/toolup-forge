@@ -46,14 +46,10 @@ open ToolUp.Platform.Compose
 // which of "you may not reach that module" and "that tool is not in your
 // grant set" happened.
 
-/// `HttpContext.Items` key the Phase 527 middleware stamps the validated
-/// machine principal on. Read rather than re-validated: the middleware
-/// has already re-read the account and the token from storage on THIS
-/// request, which is what makes revocation bite on the next one.
-let private principalItemsKey =
-    ServiceAccountTokenHandler.ServiceAccountPrincipalItemsKey
-
 /// The validated service-account principal on this request, if any.
+/// Read rather than re-validated: the service-account middleware has
+/// already re-read the account and the token from storage on THIS
+/// request, which is what makes revocation bite on the next one.
 ///
 /// `None` for every request that did not present a `tusa_` bearer token,
 /// including one presenting an ordinary user session: an MCP endpoint is
@@ -63,9 +59,7 @@ let private principalItemsKey =
 /// is a CSRF shape, and admitting it would let a page drive the tool
 /// surface as the logged-in user.
 let servicePrincipal (ctx: HttpContext) : ServiceAccountPrincipal option =
-    match ctx.Items.TryGetValue principalItemsKey with
-    | true, (:? ServiceAccountPrincipal as principal) -> Some principal
-    | _ -> None
+    RequestItems.tryGet ctx ServiceAccountTokenHandler.ServiceAccountPrincipalKey
 
 /// Resolve the agent principal for this request: the validated machine
 /// credential, plus its stored tool grants.

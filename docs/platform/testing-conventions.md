@@ -535,7 +535,8 @@ What it runs, in order:
 1. `verify.ps1`'s own steps, which every lane runs: the tool restore, `fantomas --check`, the SPDX header check and
    the solution build.
 2. The rows of `GateManifest.rows` that carry `preflight`: `Platform.PublicApi` (the public-API baseline check, a
-   one-list pack over every packable project's built surface), `GateReconcile` (with the temp hygiene check),
+   one-list pack over every packable project's built surface), `Platform.Build` (the gate-manifest, doc-gate,
+   release-note, and architecture-lint checks), `GateReconcile` (with the temp hygiene check),
    `ClientTier` (the client tier's Fable compile and its `node:test` run), `Analyzers`, `ScopeLiterals`,
    `ServiceConfigFold`, `DeprecatedNavGroupFallback`, `FuaranOneVersionPerFamily`, `SourceCitations` (every comment's API citation
    resolves against `api-baselines/`) and `BlobResultsChecked` (no production line discards a blob write's or delete's
@@ -545,7 +546,7 @@ A row joins the lane by `preflight` in the manifest, and only when it is minutes
 beyond the tree, git and the Node toolchain, and is a check rather than a behavioural suite. `Samples` stays out
 (about ten minutes on its own), and so does `FuaranPublishedConsumerBuild` (it restores from the network). Every row in the lane is a
 row the full lane and CI's `verify-all` job already run, so the lane cannot drift from them: it selects rows, it
-does not restate them. The one pack it runs, `Platform.PublicApi`, runs whole.
+does not restate them. The packs it runs (`Platform.PublicApi` and `Platform.Build`) run whole.
 
 **It is never citable as the gate.** A green pre-flight says the cheap checks pass; it says nothing about the
 behavioural packs, which are where most of the full lane's time goes. A ship cites `full`, run through the queue on

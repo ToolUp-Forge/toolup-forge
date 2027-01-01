@@ -1926,6 +1926,8 @@ type ToolUp.Platform RemotingDecoderRecord ToolUp.Platform.Compose
 type ToolUp.Platform RemotingHelpers ToolUp.Platform.Compose
 type ToolUp.Platform RenewalPolicy ToolUp.Platform.Compose
 type ToolUp.Platform RequestContextBuilder ToolUp.Platform.Scope
+type ToolUp.Platform RequestItemKey ToolUp.Remoting.Server.Http
+type ToolUp.Platform RequestItems ToolUp.Remoting.Server.Http
 type ToolUp.Platform RequestTimingMiddleware ToolUp.Platform.Infra
 type ToolUp.Platform RequestViewer ToolUp.Platform.Scope
 type ToolUp.Platform RequestViewerContext ToolUp.Platform.Scope

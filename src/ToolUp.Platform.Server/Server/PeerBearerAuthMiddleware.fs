@@ -13,6 +13,13 @@ open ToolUp.Platform.Infra
 open ToolUp.Platform.Config
 open ToolUp.Platform.Config.Auth
 
+/// Typed request-item key for the authenticated peer name stamped by
+/// `PeerBearerAuthMiddleware`.
+let PeerNameKey: RequestItemKey<string> =
+    RequestItems.create<string> PeerRouteRegistry.PeerNameItemsKey
+
+let private peerNameKey = PeerNameKey
+
 // ─── Phase 37 — peer-bearer-auth middleware ──────────────────────────
 //
 // Substrate that lets one ToolUp instance accept authenticated HTTP
@@ -386,7 +393,7 @@ type PeerBearerAuthMiddleware(next: RequestDelegate, config: ServerConfig) =
                     do! ctx.Response.WriteAsync("""{"error":"Peer authentication required","status":401}""")
                 }
 
-                // Phase 137 — typed resolution of ISecretStore. When it is
+                // Typed resolution of ISecretStore. When it is
                 // unregistered (a composition defect), fail closed as an
                 // audited 401 with reason `no_secret_store` rather than a
                 // hard downcast that NREs into a 500 and never emits a
@@ -398,7 +405,7 @@ type PeerBearerAuthMiddleware(next: RequestDelegate, config: ServerConfig) =
 
                     match outcome with
                     | Accepted peerName ->
-                        ctx.Items[PeerRouteRegistry.PeerNameItemsKey] <- box peerName
+                        RequestItems.set ctx peerNameKey peerName
 
                         do!
                             emitAccepted eventStore logger {

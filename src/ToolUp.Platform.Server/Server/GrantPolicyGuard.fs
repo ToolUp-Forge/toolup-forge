@@ -116,14 +116,16 @@ module ModuleGrantPolicyRegistry =
 [<Literal>]
 let ModuleGrantsItemsKey = "ToolUp.ModuleGrants"
 
+/// Typed request-item key for the acting subject's per-module grant records.
+let ModuleGrantsKey: RequestItemKey<Map<string, ModuleGrantRecord>> =
+    RequestItems.create<Map<string, ModuleGrantRecord>> ModuleGrantsItemsKey
+
 /// The grant records stamped for this request, module-keyed. Empty when
 /// nothing was stamped, which is the whole of a deployment that declares
 /// no policy — and which is safe precisely because `resolve` then returns
 /// `AdminDiscretion`, for which `isGrantLive` is unconditionally true.
 let grantsFromItems (items: System.Collections.Generic.IDictionary<obj, obj>) : Map<string, ModuleGrantRecord> =
-    match items.TryGetValue(box ModuleGrantsItemsKey) with
-    | true, (:? Map<string, ModuleGrantRecord> as grants) -> grants
-    | _ -> Map.empty
+    RequestItems.tryGetFrom items ModuleGrantsKey |> Option.defaultValue Map.empty
 
 /// Is the caller's permission entry on `moduleName` actually live under
 /// the module's declared policy? Pure — the audit emission is the

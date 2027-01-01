@@ -14,7 +14,7 @@ ToolUp.AI.McpHost 142/245
 ToolUp.AI.SampleClientTool.Client 1/2
 ToolUp.AI.SampleClientTool.Core 4/12
 ToolUp.AI.SampleClientTool.Server 3/4
-ToolUp.AI.Server 1193/1964
+ToolUp.AI.Server 1197/1968
 ToolUp.AI.UiAwareness.Client 6/8
 ToolUp.AI.UiAwareness.Core 6/7
 ToolUp.AI.UiAwareness.Server 6/9
@@ -147,8 +147,8 @@ ToolUp.Platform.Server.Audit 403/727
 ToolUp.Platform.Server.Config 440/733
 ToolUp.Platform.Server.Infra 2476/4319
 ToolUp.Platform.Server.Jobs 1003/1841
-ToolUp.Platform.Server.Remoting 360/1027
-ToolUp.Platform.Server.Scope 467/837
+ToolUp.Platform.Server.Remoting 371/1038
+ToolUp.Platform.Server.Scope 474/844
 ToolUp.Platform.Testing 185/377
 ToolUp.Platform.Transport 48/96
 ToolUp.Platform.UI 158/328

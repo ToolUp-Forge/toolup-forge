@@ -95,6 +95,7 @@ ToolUp.Platform.Scope.BootstrapTeamValidator (class)
 ToolUp.Platform.Scope.BootstrapTeamValidator+BootstrapTeamValidator (class)
 ToolUp.Platform.Scope.BootstrapTeamValidator+BootstrapTeamValidator..ctor(Microsoft.FSharp.Core.FSharpOption`1[System.TimeSpan])
 ToolUp.Platform.Scope.Csp (class)
+ToolUp.Platform.Scope.Csp.NonceKey : ToolUp.Platform.RequestItemKey`1[System.String] { get }
 ToolUp.Platform.Scope.Csp.applyNonceCsp(Microsoft.AspNetCore.Http.HttpContext, System.String, System.String) : System.String
 ToolUp.Platform.Scope.Csp.generateNonce() : System.String
 ToolUp.Platform.Scope.Csp.nonceItemKey : System.String (literal)
@@ -172,6 +173,7 @@ ToolUp.Platform.Scope.GoogleIdentityServicesCspContributor..ctor()
 ToolUp.Platform.Scope.GoogleIdentityServicesCspContributor.LibraryUrl : System.String { get }
 ToolUp.Platform.Scope.GrantConsentStore (class)
 ToolUp.Platform.Scope.GrantConsentStore.ModuleGrantConsentsItemsKey : System.String (literal)
+ToolUp.Platform.Scope.GrantConsentStore.ModuleGrantConsentsKey : ToolUp.Platform.RequestItemKey`1[Microsoft.FSharp.Collections.FSharpMap`2[System.String, Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, ToolUp.Platform.ConsentDenial]]] { get }
 ToolUp.Platform.Scope.GrantConsentStore.consentVerdictsFromItems(System.Collections.Generic.IDictionary`2[System.Object, System.Object]) : Microsoft.FSharp.Collections.FSharpMap`2[System.String, Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, ToolUp.Platform.ConsentDenial]]
 ToolUp.Platform.Scope.GrantConsentStore.denyingVerifier : ToolUp.Platform.Scope.GrantConsentStore+IGrantConsentVerifier { get }
 ToolUp.Platform.Scope.GrantConsentStore.dispatchVerdict(ToolUp.Platform.Scope.GrantPolicyGuard+ModuleGrantPolicyRegistry, Microsoft.FSharp.Collections.FSharpMap`2[System.String, ToolUp.Platform.ModuleGrantRecord], Microsoft.FSharp.Collections.FSharpMap`2[System.String, Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, ToolUp.Platform.ConsentDenial]], System.String) : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, System.String]
@@ -222,6 +224,7 @@ ToolUp.Platform.Scope.GrantConsentStore+StoreCounterpartyConsentOracle (class)
 ToolUp.Platform.Scope.GrantConsentStore+StoreCounterpartyConsentOracle..ctor(Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Scope.GrantConsentStore+IGrantConsentStore], ToolUp.Platform.Scope.GrantConsentStore+IGrantConsentVerifier, Microsoft.FSharp.Core.FSharpFunc`2[Microsoft.FSharp.Core.Unit, System.DateTimeOffset], ToolUp.Platform.IAuditLog)
 ToolUp.Platform.Scope.GrantPolicyGuard (class)
 ToolUp.Platform.Scope.GrantPolicyGuard.ModuleGrantsItemsKey : System.String (literal)
+ToolUp.Platform.Scope.GrantPolicyGuard.ModuleGrantsKey : ToolUp.Platform.RequestItemKey`1[Microsoft.FSharp.Collections.FSharpMap`2[System.String, ToolUp.Platform.ModuleGrantRecord]] { get }
 ToolUp.Platform.Scope.GrantPolicyGuard.evaluateGrant(ToolUp.Platform.GrantPolicy, System.String, System.String, Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.ModulePermission], ToolUp.Platform.Scope.GrantPolicyGuard+GrantEvidence) : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ModuleGrantRecord], ToolUp.Platform.GrantRefusal]
 ToolUp.Platform.Scope.GrantPolicyGuard.grantsFromItems(System.Collections.Generic.IDictionary`2[System.Object, System.Object]) : Microsoft.FSharp.Collections.FSharpMap`2[System.String, ToolUp.Platform.ModuleGrantRecord]
 ToolUp.Platform.Scope.GrantPolicyGuard.guardDispatch(ToolUp.Platform.Scope.GrantPolicyGuard+ModuleGrantPolicyRegistry, Microsoft.FSharp.Collections.FSharpMap`2[System.String, ToolUp.Platform.ModuleGrantRecord], ToolUp.Platform.IAuditLog, System.String, System.String, System.String) : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, ToolUp.Platform.UnconsentedGrantRefusedPayload]
@@ -400,6 +403,7 @@ ToolUp.Platform.Scope.OidcIssuerCspContributor.EnvVar : System.String { get }
 ToolUp.Platform.Scope.PeerBearerAuthMiddleware (class)
 ToolUp.Platform.Scope.PeerBearerAuthMiddleware.PeerBearerSourceModule : System.String (literal)
 ToolUp.Platform.Scope.PeerBearerAuthMiddleware.PeerNameHeader : System.String (literal)
+ToolUp.Platform.Scope.PeerBearerAuthMiddleware.PeerNameKey : ToolUp.Platform.RequestItemKey`1[System.String] { get }
 ToolUp.Platform.Scope.PeerBearerAuthMiddleware.SecretStoreScope : System.String (literal)
 ToolUp.Platform.Scope.PeerBearerAuthMiddleware.SignedPeerRouteNamespace : System.String (literal)
 ToolUp.Platform.Scope.PeerBearerAuthMiddleware.advisePeerAuthPosture(ToolUp.Platform.ILogger, ToolUp.Platform.ServerConfig) : System.Void
@@ -594,6 +598,7 @@ ToolUp.Platform.Scope.ServiceAccountTokenHandler (class)
 ToolUp.Platform.Scope.ServiceAccountTokenHandler.AuthorizationHeader : System.String (literal)
 ToolUp.Platform.Scope.ServiceAccountTokenHandler.BearerScheme : System.String (literal)
 ToolUp.Platform.Scope.ServiceAccountTokenHandler.ServiceAccountPrincipalItemsKey : System.String (literal)
+ToolUp.Platform.Scope.ServiceAccountTokenHandler.ServiceAccountPrincipalKey : ToolUp.Platform.RequestItemKey`1[ToolUp.Platform.ServiceAccountPrincipal] { get }
 ToolUp.Platform.Scope.ServiceAccountTokenHandler+ServiceAccountTokenMiddleware (class)
 ToolUp.Platform.Scope.ServiceAccountTokenHandler+ServiceAccountTokenMiddleware..ctor(Microsoft.AspNetCore.Http.RequestDelegate)
 ToolUp.Platform.Scope.ServiceAccountTokenHandler+ServiceAccountTokenMiddleware.InvokeAsync(Microsoft.AspNetCore.Http.HttpContext) : System.Threading.Tasks.Task
@@ -615,6 +620,7 @@ ToolUp.Platform.Scope.SessionRegistry+BlobBackedSessionRegistryModule (class)
 ToolUp.Platform.Scope.SessionRegistry+BlobBackedSessionRegistryModule.create(ToolUp.Platform.BlobStorage+IBlobStorage, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.ILogger], System.Int32) : ToolUp.Platform.Scope.ISessionRegistry
 ToolUp.Platform.Scope.SessionRevocation (class)
 ToolUp.Platform.Scope.SessionRevocation.CurrentSessionItemsKey : System.String (literal)
+ToolUp.Platform.Scope.SessionRevocation.CurrentSessionKey : ToolUp.Platform.RequestItemKey`1[System.String] { get }
 ToolUp.Platform.Scope.SessionRevocation+SessionRevocationMiddleware (class)
 ToolUp.Platform.Scope.SessionRevocation+SessionRevocationMiddleware..ctor(Microsoft.AspNetCore.Http.RequestDelegate, ToolUp.Platform.ServerConfig)
 ToolUp.Platform.Scope.SessionRevocation+SessionRevocationMiddleware.InvokeAsync(Microsoft.AspNetCore.Http.HttpContext) : System.Threading.Tasks.Task`1[Microsoft.FSharp.Core.Unit]
@@ -622,6 +628,7 @@ ToolUp.Platform.Scope.ShareTokenAuth (class)
 ToolUp.Platform.Scope.ShareTokenAuth.HeaderName : System.String (literal)
 ToolUp.Platform.Scope.ShareTokenAuth.QueryParamName : System.String (literal)
 ToolUp.Platform.Scope.ShareTokenAuth.ShareTokenClaimItemsKey : System.String (literal)
+ToolUp.Platform.Scope.ShareTokenAuth.ShareTokenClaimKey : ToolUp.Platform.RequestItemKey`1[ToolUp.Platform.ShareTokenClaim] { get }
 ToolUp.Platform.Scope.ShareTokenAuth+ShareTokenAuthMiddleware (class)
 ToolUp.Platform.Scope.ShareTokenAuth+ShareTokenAuthMiddleware..ctor(Microsoft.AspNetCore.Http.RequestDelegate)
 ToolUp.Platform.Scope.ShareTokenAuth+ShareTokenAuthMiddleware.InvokeAsync(Microsoft.AspNetCore.Http.HttpContext) : System.Threading.Tasks.Task

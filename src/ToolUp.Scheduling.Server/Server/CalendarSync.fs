@@ -262,11 +262,6 @@ type ICalendarSync =
 
 // ─── Implementation ─────────────────────────────────────────────────
 
-let private jsonOptions =
-    let o = JsonSerializerOptions()
-    o.PropertyNamingPolicy <- null
-    o
-
 /// One string property off a scheduling event payload. Every payload
 /// shape is a flat record of primitives, so the push handler reads the
 /// two fields it needs out of the raw JSON rather than branching on

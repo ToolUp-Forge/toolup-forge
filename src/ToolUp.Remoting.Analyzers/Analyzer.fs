@@ -207,7 +207,7 @@ module Analyzer =
     let editorAnalyzer: Analyzer<EditorContext> =
         fun (ctx: EditorContext) -> run ctx.ParseFileResults.ParseTree
 
-    // The containment rules (TUA001–TUA003), registered as their own analyser so a host can list, enable or silence the family apart
+    // The containment rules (TUA001–TUA003, TUA005), registered as their own analyser so a host can list, enable or silence the family apart
     // from the Remoting auth/audit pair above.
 
     let private runContainment (parseTree: ParsedInput) : Async<Message list> = async {
@@ -215,13 +215,13 @@ module Analyzer =
     }
 
     [<CliAnalyzer("ToolUpContainment",
-                  "Flags container resolution outside registration (TUA001), an HttpClient built without the egress handler (TUA002) and Async.RunSynchronously outside an entry point (TUA003).",
+                  "Flags container resolution outside registration (TUA001), an HttpClient built without the egress handler (TUA002), Async.RunSynchronously outside an entry point (TUA003) and bare JsonSerializerOptions bypassing PlatformJson (TUA005).",
                   "https://github.com/ToolUp-Forge/toolup-forge/blob/main/docs/platform/analyzer-rules.md")>]
     let containmentCliAnalyzer: Analyzer<CliContext> =
         fun (ctx: CliContext) -> runContainment ctx.ParseFileResults.ParseTree
 
     [<EditorAnalyzer("ToolUpContainment",
-                     "Flags container resolution outside registration (TUA001), an HttpClient built without the egress handler (TUA002) and Async.RunSynchronously outside an entry point (TUA003).",
+                     "Flags container resolution outside registration (TUA001), an HttpClient built without the egress handler (TUA002), Async.RunSynchronously outside an entry point (TUA003) and bare JsonSerializerOptions bypassing PlatformJson (TUA005).",
                      "https://github.com/ToolUp-Forge/toolup-forge/blob/main/docs/platform/analyzer-rules.md")>]
     let containmentEditorAnalyzer: Analyzer<EditorContext> =
         fun (ctx: EditorContext) -> runContainment ctx.ParseFileResults.ParseTree
