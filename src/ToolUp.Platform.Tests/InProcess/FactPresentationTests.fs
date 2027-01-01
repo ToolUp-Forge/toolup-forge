@@ -426,26 +426,81 @@ let private builderTests =
                 "the lowering's refusal is named"
         }
 
-        test "subjects sharing a member are labelled by their whole path" {
-            let twins =
-                series "revenue" [
-                    {
-                        point "a" 1 (Some 1m) false with
-                            Subject = "site/north>a"
-                            SubjectPath = [ "north"; "a" ]
-                    }
-                    {
-                        point "a" 1 (Some 2m) false with
-                            Subject = "site/south>a"
-                            SubjectPath = [ "south"; "a" ]
-                            FactId = "fact-south-a-1"
-                    }
-                ]
+        test "subjects that share a last member are labelled by their readable path, the others by their member" {
+            let at (key: string) (path: string list) (d: int) (value: decimal option) = {
+                point key d value value.IsNone with
+                    Subject = key
+                    SubjectPath = path
+            }
 
-            let block =
-                built (request PresentationKind.Trend [ "revenue" ] 1) [ SeriesAnswer.Answered twins ]
+            let on (d: int) (subjects: (string * string list) list) =
+                subjects
+                |> List.mapi (fun i (key, path) -> at key path d (Some(decimal (100 - i))))
 
-            Expect.equal (chartOf block.Node |> Option.get).YFields [ "site/north>a"; "site/south>a" ] "two lines"
+            let block (kind: PresentationKind) (points: FactSeriesPoint list) =
+                let b =
+                    built (request kind [ "revenue" ] 2) [ SeriesAnswer.Answered(series "revenue" points) ]
+
+                Expect.isEmpty (Presentation.findings b.Node) "the block passes the pre-emit validator"
+                b
+
+            let chart (kind: PresentationKind) (points: FactSeriesPoint list) =
+                match chartOf (block kind points).Node with
+                | Some spec -> spec
+                | None -> failtestf "a %A is a chart" kind
+
+            let bars (spec: ChartSpec<unit>) =
+                rowsOf spec |> List.map (fun row -> string row.["subject"])
+
+            let headings (points: FactSeriesPoint list) =
+                nodes (block PresentationKind.Table points).Node
+                |> List.choose (fun n ->
+                    match n.Kind with
+                    | NodeKind.Box { Heading = Some heading } -> Some(literal heading)
+                    | _ -> None)
+
+            let shared = [
+                "sales.site/A>UK", [ "A"; "UK" ]
+                "sales.site/B>UK", [ "B"; "UK" ]
+                "sales.site/A>France", [ "A"; "France" ]
+            ]
+
+            let drawn = [ "A > UK"; "B > UK"; "France" ]
+
+            Expect.equal (chart PresentationKind.Trend (on 2 shared)).YFields drawn "a trend's lines"
+            Expect.equal (bars (chart PresentationKind.Breakdown (on 2 shared))) drawn "a breakdown's bars"
+
+            Expect.equal
+                (bars (chart PresentationKind.Comparison (on 1 shared @ on 2 shared)))
+                drawn
+                "a comparison's bars"
+
+            Expect.isTrue
+                (drawn |> List.forall (fun label -> List.contains label (headings (on 2 shared))))
+                "a table's groups"
+
+            let withheld =
+                block PresentationKind.Breakdown (at "sales.site/C>UK" [ "C"; "UK" ] 2 None :: on 2 shared)
+
+            Expect.isTrue (notesContain withheld "C > UK is not drawn") "a note names the subject alike"
+
+            let lines (subjects: (string * string list) list) =
+                (chart PresentationKind.Trend (on 2 subjects)).YFields
+
+            Expect.equal
+                (lines [ "x/A>UK", [ "A"; "UK" ]; "y/A>UK", [ "A"; "UK" ]; "z/B>UK", [ "B"; "UK" ] ])
+                [ "x/A>UK"; "y/A>UK"; "B > UK" ]
+                "a path two subjects share tells them apart no better, so each keeps its key"
+
+            Expect.equal
+                (lines [ "UK", []; "x/A>UK", [ "A"; "UK" ] ])
+                [ "UK"; "A > UK" ]
+                "a subject with no path keeps its key"
+
+            Expect.equal
+                (lines [ "x/day", [ "day" ]; "x/A>day", [ "A"; "day" ] ])
+                [ "day (subject)"; "A > day" ]
+                "a label equal to a reserved column is still told apart from it"
         }
 
         test "answers that are not the request's reads are refused" {

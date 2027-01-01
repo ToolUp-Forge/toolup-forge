@@ -193,33 +193,16 @@ module Presentation =
             else
                 '-')
 
-    /// A display label per subject, unique across the subjects and distinct
-    /// from every reserved column name: the subject's own member where that is
-    /// unambiguous, its whole readable path where two subjects share a member.
+    /// A display label per subject, by the rule a narrative's table labels its
+    /// rows (`PresentationNarrative.labels`), and distinct from every reserved
+    /// column name.
     let private labels (reserved: string list) (points: FactSeriesPoint list) : Map<string, string> =
-        let subjects = points |> List.distinctBy _.Subject
-
-        let short (p: FactSeriesPoint) =
-            p.SubjectPath |> List.tryLast |> Option.defaultValue p.Subject
-
-        let shortCounts = subjects |> List.countBy short |> Map.ofList
-
-        subjects
-        |> List.map (fun p ->
-            let preferred =
-                if Map.find (short p) shortCounts = 1 then
-                    short p
-                else
-                    p.Subject
-
-            let label =
-                if List.contains preferred reserved then
-                    preferred + " (subject)"
-                else
-                    preferred
-
-            p.Subject, label)
-        |> Map.ofList
+        PresentationNarrative.labels points
+        |> Map.map (fun _ preferred ->
+            if List.contains preferred reserved then
+                preferred + " (subject)"
+            else
+                preferred)
 
     /// The series's withheld count by policy, as the read reports it. Counts
     /// only: a policy is never a value.

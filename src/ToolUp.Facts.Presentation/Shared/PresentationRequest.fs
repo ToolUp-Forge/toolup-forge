@@ -771,8 +771,9 @@ module PresentationNarrative =
 
     /// A display label per subject: its own member where that is unique,
     /// its readable path where two subjects share a member, and its key only
-    /// where they share the path too or it has none.
-    let private labels (points: FactSeriesPoint list) : Map<string, string> =
+    /// where they share the path too or it has none. The builders label by
+    /// this rule as well, so a chart and a narrative name a subject alike.
+    let internal labels (points: FactSeriesPoint list) : Map<string, string> =
         let subjects = points |> List.distinctBy _.Subject
 
         let short (p: FactSeriesPoint) =

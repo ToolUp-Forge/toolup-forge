@@ -1,0 +1,1 @@
+- chart-series-labels (0.57.0): none — a chart, table or note `Presentation` draws labels two subjects that share a last member by their readable path (`A > UK`), where it showed their subject keys; a label that was already unique is unchanged, and subjects that share the whole path, or have none, keep their keys.
