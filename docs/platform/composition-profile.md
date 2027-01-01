@@ -69,6 +69,15 @@ every retrieval through the `IRetrievalAdmission` the RAG tier wraps its compose
 composition without the node encodes byte for byte as before and retrieves as before. What it asks of a deployment:
 [`docs/migrations/1377-knowledge-collections.md`](../migrations/1377-knowledge-collections.md).
 
+Each start answers from the files its composition declares, and from no others. When a composition replaces a declared
+file's bytes, or drops the file, the next start serves the earlier document to nobody. A file moved to another
+collection is served under the new one alone, and bytes two collections declared stay served under the one that still
+declares them. Nothing is deleted: the earlier document keeps its record, its original and its indexed chunks, so a
+citation of it resolves as superseded, and declaring the same bytes again serves it without a second ingestion. What is
+served is decided per instance, from its own composition: in a rolling deployment an instance still running the earlier
+composition keeps answering with the files that one declares. A composition that declares no collection at all scopes no
+retrieval, so removing the last one leaves every document already ingested retrievable.
+
 7.10 lets a grounded narrative instantiate a template its unit publishes (§P3.4, §P4.96, §P4.97): the optional
 `template` member, `<moduleId>/<templateId>`. The template's prompt and section plan are the unit's, resolved against
 the version of the unit the application composes; the narrative's own `prompt` and `sections`, when given, re-word the

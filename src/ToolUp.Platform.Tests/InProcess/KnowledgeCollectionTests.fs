@@ -16,9 +16,11 @@ open ToolUp.Platform.Config
 open ToolUp.Platform.Infra.IEmbeddingProvider
 open ToolUp.Platform.VectorKnowledgeTypes
 open ToolUp.Platform.Infra.IRetrievalPipeline
+open ToolUp.RAG.InMemoryVectorStore
 open ToolUp.RAG.IngestionTypes
 open ToolUp.RAG.RAGCompose
 open ToolUp.RAG.RetrievalAdmission
+open ToolUp.KnowledgeBase.Server.KnowledgeCitableReference
 open ToolUp.KnowledgeBase.Server.KnowledgeCollections
 open ToolUp.PublicRendering
 open ToolUp.PublicRendering.SemanticSearch
@@ -170,6 +172,21 @@ let private awaitExtraction (storage: IBlobStorage) (docId: string) : KnowledgeD
         Thread.Sleep 20
 
     current ()
+
+/// Wait until the job of a document's first extraction is on the queue: the
+/// extraction runs off the request path and writes the chunk manifest only
+/// after it has enqueued.
+let private awaitEnqueued (storage: IBlobStorage) (docId: string) : unit =
+    let manifest () =
+        loadChunkHashes storage KnowledgeCollection.deploymentScope.Container docId
+        |> Async.RunSynchronously
+
+    let deadline = DateTime.UtcNow.AddSeconds 30.0
+
+    while List.isEmpty (manifest ()) && DateTime.UtcNow < deadline do
+        Thread.Sleep 20
+
+    Expect.isNonEmpty (manifest ()) "the upload's extraction finished"
 
 let private expectChunksEnqueued (doc: KnowledgeDocument) =
     match doc.Status with
@@ -386,8 +403,364 @@ let private defaultPipelineWith (rag: RagOptions) (restricted: int) =
 let private deploymentRequest =
     RetrievalRequest.create "desk limit" [ Deployment ] 5 Interleaved
 
+/// A deployment across its restarts: the application's base directory, and the
+/// blob storage and chunk index every start reads and writes.
+type private Deployment = {
+    BaseDirectory: string
+    Storage: IBlobStorage
+    Chunks: InMemoryVectorStore
+}
+
+let private withDeployment (body: Deployment -> unit) =
+    use dir = TempDir.create "collections"
+    dir.Sub "knowledge" |> ignore
+    let storage = InMemoryBlobStorage() :> IBlobStorage
+    use chunks = new InMemoryVectorStore(storage, flushIntervalMs = 60000)
+
+    body {
+        BaseDirectory = dir.Path
+        Storage = storage
+        Chunks = chunks
+    }
+
+/// Write `text` beside the application as `knowledge/<name>`, and declare it.
+let private ship (deployment: Deployment) (name: string) (text: string) : KnowledgeCollectionFile =
+    let bytes = Encoding.UTF8.GetBytes text
+    let source = "knowledge/" + name
+    File.WriteAllBytes(Path.Combine(deployment.BaseDirectory, source), bytes)
+
+    {
+        Source = source
+        ContentHash = hashOf bytes
+    }
+
+let private collectionOf
+    (id: string)
+    (audience: KnowledgeCollectionAudience)
+    (files: KnowledgeCollectionFile list)
+    : KnowledgeCollection =
+    {
+        Id = id
+        DisplayName = id
+        Description = "The " + id + " files."
+        Sources = [ KnowledgeCollectionSource.Files files ]
+        Audience = audience
+    }
+
+/// One start of the composed application declaring `collections`.
+type private Started = {
+    Provider: ServiceProvider
+    Set: KnowledgeCollectionSet
+    Pipeline: IRetrievalPipeline
+    /// The ingestion jobs the start enqueued, already indexed.
+    Jobs: DocumentIngestionJob list
+}
+
+let private index (pipeline: IRetrievalPipeline) (jobs: DocumentIngestionJob list) =
+    for job in jobs do
+        for chunkId, chunk in job.Chunks do
+            pipeline.Index chunkId chunk job.Scope |> Async.RunSynchronously
+
+let private restart (deployment: Deployment) (collections: KnowledgeCollection list) : Started =
+    let rag =
+        RagOptions.create aiFactory profile lexicalEmbedder
+        |> RagOptions.withVectorStore deployment.Chunks
+        |> RagOptions.withoutSparseIndex
+
+    let app =
+        ServerApp.empty
+        |> ServerApp.withStorage deployment.Storage
+        |> withRAG rag
+        |> ServerApp.resolve
+
+    let services =
+        ToolUp.Platform.Tests.Support.TestSubstrate.applyServiceConfig app (ServiceCollection() :> IServiceCollection)
+
+    let queue = IngestionQueue()
+    services.AddSingleton<IBlobStorage>(deployment.Storage) |> ignore
+    services.AddSingleton<INotificationChannel>(noNotifications) |> ignore
+    services.AddSingleton<IngestionQueue>(queue) |> ignore
+
+    let set = {
+        Collections = collections
+        Files = KnowledgeCollection.verify deployment.BaseDirectory collections
+    }
+
+    register set services |> ignore
+    let provider = services.BuildServiceProvider()
+
+    for hosted in provider.GetServices<IHostedService>() do
+        match hosted with
+        | :? KnowledgeCollectionIngestion -> hosted.StartAsync(CancellationToken.None).GetAwaiter().GetResult()
+        | _ -> ()
+
+    for doc in deploymentDocuments deployment.Storage do
+        awaitEnqueued deployment.Storage doc.Id
+
+    let pipeline = provider.GetRequiredService<IRetrievalPipeline>()
+    let jobs = drainJobs queue
+    index pipeline jobs
+
+    {
+        Provider = provider
+        Set = set
+        Pipeline = pipeline
+        Jobs = jobs
+    }
+
+/// What `reader` retrieves from the deployment-wide container, in any order:
+/// each chunk's text, under the heading naming its file.
+let private answers (started: Started) (reader: AccessContext) : string list =
+    started.Pipeline.Retrieve deploymentRequest reader
+    |> Async.RunSynchronously
+    |> List.map (fun m -> m.Content.Trim().Split('\n') |> Array.last)
+    |> List.sort
+
+let private analysts = KnowledgeCollectionAudience.Scope [ "analyst" ]
+let private auditors = KnowledgeCollectionAudience.Scope [ "auditor" ]
+let private analyst = caller [ "analyst" ]
+let private auditor = caller [ "auditor" ]
+
+let private fiveMillion = "The desk limit is five million."
+let private nineMillion = "The desk limit is nine million."
+let private twoSignatures = "A breach of the desk limit needs two signatures."
+
 let tests =
     testList "Declared knowledge collections" [
+        test "a replaced file answers with its new bytes alone from the next start" {
+            withDeployment (fun deployment ->
+                let declaring text = [
+                    collectionOf "policies" KnowledgeCollectionAudience.Authenticated [
+                        ship deployment "trading.txt" text
+                    ]
+                ]
+
+                let before = restart deployment (declaring fiveMillion)
+                use _ = before.Provider
+                Expect.equal (answers before analyst) [ fiveMillion ] "the first start answers with the file it ships"
+                let replaced = deploymentDocuments deployment.Storage |> List.exactlyOne
+
+                let after = restart deployment (declaring nineMillion)
+                use _ = after.Provider
+                Expect.equal (answers after analyst) [ nineMillion ] "the next start answers with the new bytes alone"
+
+                let current =
+                    deploymentDocuments deployment.Storage
+                    |> List.filter (fun d -> d.Id <> replaced.Id)
+                    |> List.exactlyOne
+
+                let ctx = DefaultHttpContext()
+                AccessContext.stamp ctx.Items (KnowledgeCitation.readerOf "narrator")
+
+                let passages =
+                    KnowledgeReadsTool.execute
+                        {
+                            Set = after.Set
+                            Storage = Some deployment.Storage
+                            Pipeline = Some after.Pipeline
+                        }
+                        after.Set.Collections
+                        ctx
+                        """{"query":"desk limit"}"""
+                    |> Async.RunSynchronously
+
+                Expect.stringContains passages nineMillion "the assistant's knowledge tool reads the new bytes"
+                Expect.stringContains passages current.Id "and cites the new document"
+                Expect.isFalse (passages.Contains fiveMillion) "and never the replaced ones"
+
+                index after.Pipeline before.Jobs
+
+                Expect.equal
+                    (answers after analyst)
+                    [ nineMillion ]
+                    "an ingestion job of the replaced bytes that lands late brings nothing back"
+
+                Expect.equal
+                    (answers before analyst)
+                    [ fiveMillion ]
+                    "an instance still running the earlier declaration answers with what it declares")
+        }
+
+        test "a dropped file answers nothing from the next start" {
+            withDeployment (fun deployment ->
+                let limits = ship deployment "limits.txt" fiveMillion
+                let breaches = ship deployment "breaches.txt" twoSignatures
+
+                let both =
+                    restart deployment [ collectionOf "policies" analysts [ limits; breaches ] ]
+
+                use _ = both.Provider
+                Expect.equal (answers both analyst) [ twoSignatures; fiveMillion ] "both files answer while declared"
+
+                let one = restart deployment [ collectionOf "policies" analysts [ breaches ] ]
+                use _ = one.Provider
+                Expect.equal (answers one analyst) [ twoSignatures ] "the file still declared is the only answer"
+
+                let none = restart deployment [ { teamDocuments with Id = "policies" } ]
+                use _ = none.Provider
+                Expect.isEmpty (answers none analyst) "a start that declares no file answers from none")
+        }
+
+        test "the same bytes in two collections survive one of them dropping the file" {
+            withDeployment (fun deployment ->
+                let limits = ship deployment "limits.txt" fiveMillion
+                let breaches = ship deployment "breaches.txt" twoSignatures
+
+                let shared =
+                    restart deployment [
+                        collectionOf "policies" analysts [ limits; breaches ]
+                        collectionOf "audit" auditors [ limits ]
+                    ]
+
+                use _ = shared.Provider
+                Expect.equal (answers shared analyst) [ twoSignatures; fiveMillion ] "the first collection holds them"
+                Expect.equal (answers shared auditor) [ fiveMillion ] "and so does the second"
+
+                let dropped =
+                    restart deployment [
+                        collectionOf "policies" analysts [ breaches ]
+                        collectionOf "audit" auditors [ limits ]
+                    ]
+
+                use _ = dropped.Provider
+
+                Expect.equal
+                    (answers dropped analyst)
+                    [ twoSignatures ]
+                    "the collection that dropped them is without them"
+
+                Expect.equal (answers dropped auditor) [ fiveMillion ] "the other still answers with them")
+        }
+
+        test "bytes several collections declare are one job carrying every collection's tag" {
+            withDeployment (fun deployment ->
+                let limits = ship deployment "limits.txt" fiveMillion
+                let copy = ship deployment "limits-copy.txt" fiveMillion
+                let queue = IngestionQueue()
+
+                let ingest (collections: KnowledgeCollection list) =
+                    let outcomes =
+                        KnowledgeCollection.verify deployment.BaseDirectory collections
+                        |> KnowledgeCollection.ingest (resolveDeps deployment.Storage queue)
+                        |> Async.RunSynchronously
+
+                    let doc = deploymentDocuments deployment.Storage |> List.exactlyOne
+                    awaitEnqueued deployment.Storage doc.Id
+                    doc.Id, outcomes, drainJobs queue
+
+                let expectOneJobTagged (collectionIds: string list) (jobs: DocumentIngestionJob list) =
+                    for _, chunk in (List.exactlyOne jobs).Chunks do
+                        for id in collectionIds do
+                            Expect.isTrue
+                                (chunk.Metadata.ContainsKey(KnowledgeTags.metadataKey (KnowledgeCollection.tagOf id)))
+                                (sprintf "every chunk carries the tag of %s" id)
+
+                let policies = collectionOf "policies" analysts [ limits; copy ]
+                let audit = collectionOf "audit" auditors [ limits ]
+                let risk = collectionOf "risk" auditors [ limits ]
+                let board = collectionOf "board" auditors [ limits ]
+
+                let docId, first, firstJobs = ingest [ policies; audit ]
+                expectOneJobTagged [ "policies"; "audit" ] firstJobs
+
+                Expect.equal
+                    first
+                    [
+                        Ingested("policies", "knowledge/limits.txt", docId)
+                        AlreadyIngested("policies", "knowledge/limits-copy.txt", docId)
+                        Tagged("audit", "knowledge/limits.txt", docId)
+                    ]
+                    "the second collection's file is the first's document, tagged for it"
+
+                let _, second, secondJobs = ingest [ risk; policies; board ]
+                expectOneJobTagged [ "policies"; "risk"; "board" ] secondJobs
+
+                Expect.equal
+                    second
+                    [
+                        Tagged("risk", "knowledge/limits.txt", docId)
+                        AlreadyIngested("policies", "knowledge/limits.txt", docId)
+                        AlreadyIngested("policies", "knowledge/limits-copy.txt", docId)
+                        Tagged("board", "knowledge/limits.txt", docId)
+                    ]
+                    "two collections that join it later are tagged in one re-index")
+        }
+
+        test "a file moved to another collection answers under the new one alone" {
+            withDeployment (fun deployment ->
+                let limits = ship deployment "limits.txt" fiveMillion
+                let breaches = ship deployment "breaches.txt" twoSignatures
+
+                let before =
+                    restart deployment [
+                        collectionOf "policies" analysts [ limits; breaches ]
+                        collectionOf "audit" auditors [ breaches ]
+                    ]
+
+                use _ = before.Provider
+                Expect.equal (answers before auditor) [ twoSignatures ] "the file is not the auditors' yet"
+
+                let moved =
+                    restart deployment [
+                        collectionOf "policies" analysts [ breaches ]
+                        collectionOf "audit" auditors [ limits; breaches ]
+                    ]
+
+                use _ = moved.Provider
+                Expect.equal (answers moved analyst) [ twoSignatures ] "the collection it left is without it"
+                Expect.equal (answers moved auditor) [ twoSignatures; fiveMillion ] "the one it joined answers with it")
+        }
+
+        test "declaring replaced bytes again serves the document already ingested" {
+            withDeployment (fun deployment ->
+                let declaring text = [ collectionOf "policies" analysts [ ship deployment "trading.txt" text ] ]
+
+                for text in [ fiveMillion; nineMillion ] do
+                    (restart deployment (declaring text)).Provider.Dispose()
+
+                let ingested = deploymentDocuments deployment.Storage |> List.map _.Id
+
+                let restored = restart deployment (declaring fiveMillion)
+                use _ = restored.Provider
+                Expect.equal (answers restored analyst) [ fiveMillion ] "the restored bytes are the only answer"
+                Expect.isEmpty restored.Jobs "and nothing is ingested again"
+
+                Expect.equal
+                    (deploymentDocuments deployment.Storage |> List.map _.Id)
+                    ingested
+                    "both documents keep their records")
+        }
+
+        test "a start that is refused serves no declared file" {
+            let held = HeldDocuments()
+            Expect.isTrue (held.Holds "policies" policyChunk) "before a start, the tag decides alone"
+
+            let verified = {
+                CollectionId = "policies"
+                File = {
+                    Source = "knowledge/trading.md"
+                    ContentHash = "sha256:" + String('a', 64)
+                }
+                Path = "knowledge/trading.md"
+            }
+
+            let ingestion =
+                KnowledgeCollectionIngestion(
+                    {
+                        Collections = [ policies verified.File.ContentHash ]
+                        Files = [ verified ]
+                    },
+                    lazy (raise (KnowledgeCollectionRefusedException [ "no index" ])),
+                    held
+                )
+                :> IHostedService
+
+            refusalOf (fun () -> ingestion.StartAsync(CancellationToken.None).GetAwaiter().GetResult())
+            |> ignore
+
+            Expect.isFalse (held.Holds "policies" policyChunk) "the tag no longer admits the chunk"
+        }
+
         test "a matching file ingests once across two starts" {
             withPolicyFile (fun dir hash ->
                 let collections = [ policies hash; teamDocuments ]
@@ -430,20 +803,10 @@ let tests =
                     Files = files
                 }
 
-                let services = ServiceCollection()
-                services.AddSingleton<IBlobStorage>(storage) |> ignore
-                services.AddSingleton<INotificationChannel>(noNotifications) |> ignore
-                services.AddSingleton<IngestionQueue>(IngestionQueue()) |> ignore
-                use provider = services.BuildServiceProvider()
-
-                let deps =
-                    KnowledgeBase.ServerApiDeps.KnowledgeApiDeps.resolveFrom
-                        provider
-                        ResolvedScope.anonymous
-                        (Some KnowledgeCollection.deploymentScope)
-                        KnowledgeCollection.IngestingPrincipal
-
-                match KnowledgeCollection.ingest deps files |> Async.RunSynchronously with
+                match
+                    KnowledgeCollection.ingest (resolveDeps storage (IngestionQueue())) files
+                    |> Async.RunSynchronously
+                with
                 | [ AlreadyIngested("policies", "knowledge/trading.md", _) ] -> ()
                 | other -> failtestf "expected the file already ingested, got %A" other)
         }
@@ -471,47 +834,17 @@ let tests =
                 let files = KnowledgeCollection.verify dir collections
                 let storage = InMemoryBlobStorage() :> IBlobStorage
                 let queue = IngestionQueue()
-                let services = ServiceCollection()
-                services.AddSingleton<IBlobStorage>(storage) |> ignore
-                services.AddSingleton<INotificationChannel>(noNotifications) |> ignore
-                services.AddSingleton<IngestionQueue>(queue) |> ignore
-                use provider = services.BuildServiceProvider()
-
-                let deps =
-                    KnowledgeBase.ServerApiDeps.KnowledgeApiDeps.resolveFrom
-                        provider
-                        ResolvedScope.anonymous
-                        (Some KnowledgeCollection.deploymentScope)
-                        KnowledgeCollection.IngestingPrincipal
 
                 let docId =
-                    match KnowledgeCollection.ingest deps files |> Async.RunSynchronously with
+                    match
+                        KnowledgeCollection.ingest (resolveDeps storage queue) files
+                        |> Async.RunSynchronously
+                    with
                     | [ Ingested("policies", "knowledge/trading.txt", docId) ] -> docId
                     | other -> failtestf "expected the file ingested, got %A" other
 
-                // The upload's extraction runs off the request path and writes
-                // the chunk manifest only after it has enqueued, so the
-                // manifest's arrival says its job is on the queue.
-                let container = KnowledgeCollection.deploymentScope.Container
-                let deadline = DateTime.UtcNow.AddSeconds 30.0
-
-                while List.isEmpty (loadChunkHashes storage container docId |> Async.RunSynchronously)
-                      && DateTime.UtcNow < deadline do
-                    Thread.Sleep 20
-
-                Expect.isNonEmpty
-                    (loadChunkHashes storage container docId |> Async.RunSynchronously)
-                    "the upload's extraction finished"
-
-                let jobs = [
-                    let source = queue :> IIngestionQueue
-                    let mutable next = source.TryDequeue() |> Async.RunSynchronously
-
-                    while next.IsSome do
-                        yield next.Value.Job
-                        next <- source.TryDequeue() |> Async.RunSynchronously
-                ]
-
+                awaitEnqueued storage docId
+                let jobs = drainJobs queue
                 let tagKey = KnowledgeTags.metadataKey (KnowledgeCollection.tagOf "policies")
 
                 Expect.hasLength jobs 1 "one ingestion job for the one declared file"

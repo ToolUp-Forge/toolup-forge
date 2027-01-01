@@ -295,12 +295,6 @@ module KnowledgeCitation =
     let readerOf (principal: string) : AccessContext =
         AccessContext.carrying "knowledge citation" (AuthenticatedUser principal)
 
-    let private live (document: KnowledgeDocument) =
-        match document.Status with
-        | Failed _
-        | UploadRejected _ -> false
-        | _ -> true
-
     /// Whether `document`, read from the container of the scope a narrative
     /// runs in, is one of `collection`'s uploads a narrative may cite: the
     /// collection has an uploads source, and the document is live, an
@@ -308,7 +302,7 @@ module KnowledgeCitation =
     /// content hash its upload recorded.
     let uploaded (collection: KnowledgeCollection) (document: KnowledgeDocument) : bool =
         KnowledgeCollection.hasUploads collection
-        && live document
+        && KnowledgeCollection.live document
         && Option.isSome document.ContentHash
         && match document.Source with
            | UploadedFile -> true
@@ -323,7 +317,7 @@ module KnowledgeCitation =
             |> List.filter (fun f -> f.CollectionId = collection.Id)
             |> List.map (fun f -> f.File.ContentHash.Substring("sha256:".Length))
 
-        live document
+        KnowledgeCollection.live document
         && List.contains (KnowledgeCollection.tagOf collection.Id) document.Tags
         && document.ContentHash |> Option.exists (fun hash -> List.contains hash declared)
 
@@ -378,7 +372,7 @@ module KnowledgeCitation =
             Version = d.Version
             ChunkCount = d.ChunkCount
             ContentHash = d.ContentHash
-            IsLive = live d
+            IsLive = KnowledgeCollection.live d
             IsUploadedFile = isUploadedFile
             HasCollectionTag = hasTag
         }

@@ -15,6 +15,7 @@ open ToolUp.Platform.Infra.IRetrievalPipeline
 open ToolUp.Platform.Compose
 open ToolUp.Platform.Scope.StorageScopeResolver
 open ToolUp.Facts
+open ToolUp.RAG.IngestionTypes
 open ToolUp.AI.GroundedNarrativeRun
 open ToolUp.KnowledgeBase.Server.KnowledgeCollections
 open ToolUp.KnowledgeBase.Server.KnowledgeCitableReference
@@ -22,6 +23,7 @@ open SharedTypes
 open KnowledgeBase.ServerIndexStorage
 open ToolUp.Platform.Tests.Contracts
 open ToolUp.Platform.Tests.Contracts.InMemoryBlobStorage
+open ToolUp.Platform.Testing
 
 module Doors = ToolUp.Platform.Tests.InProcess.CitationDoorFixtures
 
@@ -576,6 +578,78 @@ let tests =
                     (resolve "policies/doc-trading-old@1#0")
                     (CitableReferenceSuperseded(Some(kref "policies/doc-trading@1")))
                     ""
+            }
+
+            test "a citation of a file replaced at a restart is superseded by the document that replaced it" {
+                use dir = TempDir.create "citations"
+                let storage = InMemoryBlobStorage() :> IBlobStorage
+                let path = IO.Path.Combine(dir.Path, "trading.txt")
+
+                // One start: the file is written, declared and ingested.
+                let start (text: string) =
+                    let bytes = Text.Encoding.UTF8.GetBytes text
+                    IO.File.WriteAllBytes(path, bytes)
+
+                    let hash =
+                        Convert.ToHexString(Security.Cryptography.SHA256.HashData bytes).ToLowerInvariant()
+
+                    let verified = {
+                        file "policies" "trading.txt" hash with
+                            Path = path
+                    }
+
+                    let declared: KnowledgeCollectionSet = {
+                        Collections = [
+                            {
+                                policies with
+                                    Sources = [ KnowledgeCollectionSource.Files [ verified.File ] ]
+                            }
+                        ]
+                        Files = [ verified ]
+                    }
+
+                    let services = ServiceCollection()
+                    services.AddSingleton<IBlobStorage>(storage) |> ignore
+
+                    services.AddSingleton<INotificationChannel>(
+                        ToolUp.Platform.Config.NotificationChannel.InMemoryNotificationChannel None
+                    )
+                    |> ignore
+
+                    services.AddSingleton<IngestionQueue>(IngestionQueue()) |> ignore
+                    register declared services |> ignore
+                    use provider = services.BuildServiceProvider()
+
+                    for hosted in provider.GetServices<IHostedService>() do
+                        hosted.StartAsync(CancellationToken.None).GetAwaiter().GetResult()
+
+                    let ingested () =
+                        KnowledgeCitation.documentsIn storage
+                        |> Async.RunSynchronously
+                        |> List.find (fun d -> d.ContentHash = Some hash)
+
+                    // The extraction stamps the chunk count off the start's path.
+                    let deadline = DateTime.UtcNow.AddSeconds 30.0
+
+                    while (ingested ()).ChunkCount = 0 && DateTime.UtcNow < deadline do
+                        Thread.Sleep 20
+
+                    declared, (ingested ()).Id
+
+                let before, replaced = start "The desk limit is five million."
+                let citation = sprintf "policies/%s@1#0" replaced
+
+                Expect.equal
+                    (resolveIn before storage teamId citation)
+                    (CitableReferenceCurrent([ "trading.txt" ], None))
+                    "current while the composition declares the bytes"
+
+                let after, current = start "The desk limit is nine million."
+
+                Expect.equal
+                    (resolveIn after storage teamId citation)
+                    (CitableReferenceSuperseded(Some(kref (sprintf "policies/%s@1" current))))
+                    "superseded once it declares others, naming the document that holds them"
             }
 
             test "a collection whose audience does not admit the reader is withheld, naming it" {
