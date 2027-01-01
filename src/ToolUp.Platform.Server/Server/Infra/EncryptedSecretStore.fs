@@ -214,8 +214,8 @@ let generateMasterKey () : string =
 /// `allowLegacyPlaintext` (default `false`) returns stored plaintext while a
 /// deployment that stored secrets before it had a master key re-writes them.
 /// Leave it off otherwise: with it on, whoever can write to the inner store
-/// can supply a secret without the master key. It never admits an envelope
-/// that does not open.
+/// can supply a secret without the master key. An envelope that does not open
+/// is still refused, unless the damage reaches the prefix that marks it as one.
 ///
 /// An envelope written by an earlier version is bound to no scope or key.
 /// It is still read, and the next Set, or `rotateScope`, binds it.
