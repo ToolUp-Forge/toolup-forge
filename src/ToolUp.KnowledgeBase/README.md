@@ -28,13 +28,13 @@ ToolUp.RAG            ← vector store, retrieval pipeline, ingestion runtime
 ToolUp.KnowledgeBase  ← document upload, extraction, KB UI, narrative-commit, reset
 ```
 
-No cycles. RAG knows nothing about KB; KB depends on RAG (today). KB's server registers an `IIngestionStatusObserver` and enqueues `IngestionJob`s; RAG calls back via the observer interface.
+No cycles. RAG knows nothing about KB; KB depends on RAG (today). KB's server registers an `IIngestionStatusObserver` in the container and enqueues `IngestionJob`s; RAG calls every observer the container holds, knowing only the interface.
 
 ## Public surface
 
 **Server** (`module KnowledgeBase.Server`):
 - `knowledgeApi` — ToolUp.Remoting `KnowledgeApi` implementation (upload, list, delete, reset, ingest narrative, **add/update note**, **get/set AI context**).
-- `makeIngestionStatusObserver` — factory for the `IIngestionStatusObserver` registered with `composeWithRAG`.
+- `makeIngestionStatusObserver` — factory for the knowledge base's `IIngestionStatusObserver`. `ToolUp.KnowledgeBase.Server.AICompose.register` registers it for you; call the factory only in a deployment that does not use `register`.
 - `standingContextBuilder : IBlobStorage -> ILogger option -> SystemPromptBuilder` — opt-in AI prompt builder that reads the team's standing context per outer turn. Composed by the deployment in `composeWithAI`'s prompt list — KB never auto-injects it (AI doesn't depend on KB; the deployment's composition root is the only place that sees both).
 
 **Client** (`module KnowledgeBase`):
@@ -77,14 +77,22 @@ A separate, single-blob piece of team-curated content the AI assistant sees on *
 <Import Project="..\ToolUp.KnowledgeBase\ToolUp.KnowledgeBase.Client.props" />
 ```
 
-`src/ToolUpApp-Server/Server.fs` — register the API, the observer, and (opt-in) the standing-context builder:
+`src/ToolUpApp-Server/Server.fs` — register the API, the companion, and (opt-in) the standing-context builder:
 
 ```fsharp skip=fragment
 let kbModule =
     ServerModule.create "KnowledgeBase"
     |> ServerModule.withGuardedApi (KnowledgeBase.Server.knowledgeApi (* deps *))
-// pass observer into composeWithRAG
-... composeWithRAG (KnowledgeBase.Server.makeIngestionStatusObserver ...) ...
+
+// `register` composes the AI tools, the narrative-commit door and the
+// ingestion observer. RAG calls that observer as it indexes, so there is
+// none to build or pass.
+let app =
+    ServerApp.empty
+    |> ServerApp.withConfig config
+    |> ServerApp.addModules [ kbModule ]
+    |> ToolUp.KnowledgeBase.Server.AICompose.register
+    |> RAGCompose.withRAG ragOptions
 
 // Compose standing AI context into the AI system prompt. Order matters:
 // platform → active-module → standing-context → page-narrative.
@@ -122,7 +130,7 @@ and both say "No Platform Library is available here." Where the answer is not kn
 raw `withHandlers` route, or the deployment appends a raw handler of its own, which could serve
 anything), the modules ask as before and read a 404 as "none here", never as an error.
 
-To remove the knowledge base from a deployment: strip the two props imports + the project reference + the four lines above. The build is clean without them. Removing `standingContextBuilder` from the prompt-builder list leaves AI behaviour unchanged — the builder is opt-in. To keep the imports but swap the module, use `ExternalKnowledgeBase` instead.
+To remove the knowledge base from a deployment: strip the two props imports + the project reference + the registrations above. The build is clean without them. Removing `standingContextBuilder` from the prompt-builder list leaves AI behaviour unchanged — the builder is opt-in. To keep the imports but swap the module, use `ExternalKnowledgeBase` instead.
 
 ## `KnowledgeBaseMode` — swapping the KB module without removing imports
 
@@ -147,7 +155,7 @@ Client.run clientConfig modules      // or: AIClientConfig.run aiSlots clientCon
 
 The DU lives in the companion's client tier, not on `ClientConfig`: `ToolUp.Platform.Client` takes no dependency on a companion, and `DefaultKnowledgeBase` has to construct the companion's own module — the same reason `AISlotFills` lives in `ToolUp.AI.Client`. The transform is therefore a companion-owned `ClientConfig * ErasedModule list` function that composes under either entry point.
 
-The mode governs *client* auto-injection only. Server-side wiring — the `KnowledgeApi` registration, `makeIngestionStatusObserver` into `composeWithRAG`, the opt-in `standingContextBuilder` — stays a composition-root concern, mirroring the data-manager shell slot's relationship to `fileManagementApi`.
+The mode governs *client* auto-injection only. On the server, the composition root registers the `KnowledgeApi`, calls `ToolUp.KnowledgeBase.Server.AICompose.register` and, if it wants it, adds `standingContextBuilder`. `register` brings the ingestion observer with it: over the blob storage the deployment runs with (the encrypted one where encryption is composed), its knowledge catalog and its notification channel.
 
 A deployment that never calls `withKnowledgeBase` is unchanged (GP 11): there is no SDK-side default mode, and the direct `KnowledgeBaseView.register ()` registration keeps working. The three integration contracts an `ExternalKnowledgeBase` must honour are documented on the DU case itself and in [`docs/knowledge-base/extending.md`](../../docs/knowledge-base/extending.md).
 

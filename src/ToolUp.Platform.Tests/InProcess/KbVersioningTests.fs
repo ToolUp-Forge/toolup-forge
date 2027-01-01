@@ -114,7 +114,7 @@ type private RecordingIndexLifecycle() =
                 }
             )
 
-let private mkDeps
+let internal mkDeps
     (storage: IBlobStorage)
     (queue: IngestionQueue)
     (lifecycle: IIndexLifecycle option)
@@ -166,7 +166,7 @@ let private mkDeps
 /// "schema + sample" chunk. Row width is fixed so two documents with the
 /// same row count pack into the same number of chunks — the property the
 /// incremental pin relies on, without depending on the exact boundaries.
-let private csvOf (rowCount: int) (mutatedLastValue: string) : byte[] =
+let internal csvOf (rowCount: int) (mutatedLastValue: string) : byte[] =
     let rows = [
         for i in 0 .. rowCount - 1 do
             let value =

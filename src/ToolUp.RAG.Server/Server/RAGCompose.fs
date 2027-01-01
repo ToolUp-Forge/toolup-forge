@@ -269,9 +269,10 @@ type RagOptions = {
     AI: AIOptions
     EmbeddingProvider: IEmbeddingProvider
     /// Observers fired by `IngestionBackgroundService` after each chunk
-    /// completes (success or failure). Modules that need to surface live
-    /// ingestion status — `KnowledgeBase` is the canonical example —
-    /// register an observer here.
+    /// completes (success or failure), beside every
+    /// `IIngestionStatusObserver` the container holds. A companion registers
+    /// its own in the container, as `KnowledgeBase` does; an observer passed
+    /// here that equals a registered one is not called a second time.
     IngestionObservers: IIngestionStatusObserver list
     /// Optional cross-encoder reranker. When `Some`, the retrieval pipeline
     /// inflates its candidate pool and reorders it by joint (query, document)
@@ -813,6 +814,31 @@ module internal RagRuntime =
                 member _.DeleteByScope scope = pipeline.DeleteByScope scope
             }
 
+    /// The observers `passed` in the options followed by those `registered`
+    /// in the container, equal ones once. A registered observer is kept over
+    /// an equal passed one, and a later registration over an earlier: what
+    /// the container built runs over the deployment's own services, which a
+    /// root composing by hand may not hold. Observers are equal by reference
+    /// unless their type says otherwise.
+    let composeObservers
+        (logger: ILogger)
+        (passed: IIngestionStatusObserver list)
+        (registered: IIngestionStatusObserver list)
+        : IIngestionStatusObserver list =
+        let registered = registered |> List.rev |> List.distinct |> List.rev
+
+        let superseded, kept =
+            passed |> List.partition (fun observer -> List.contains observer registered)
+
+        for observer in superseded do
+            logger.Info(
+                sprintf
+                    "[RAG] The %s passed to RagOptions.withIngestionObserver is not called: the container holds an equal one, which is. The call can be removed."
+                    (observer.GetType().Name)
+            )
+
+        kept @ registered
+
     /// The runtime the container built, building it on first use.
     let resolve (sp: System.IServiceProvider) : RagRuntime = sp.GetRequiredService<RagRuntime>()
 
@@ -1185,7 +1211,10 @@ let composeRAG (options: RagOptions) (app: ServerApp) : ServerApp =
         // running app composed. A service registered later in the
         // composition is seen here too: the container resolves the final
         // registration, as it does for every other consumer.
-        let buildRuntime (sp: System.IServiceProvider) : RagRuntime =
+        let buildRuntime
+            (registeredObservers: IIngestionStatusObserver list)
+            (sp: System.IServiceProvider)
+            : RagRuntime =
             // The per-file ingestion-status store: durable over
             // `IDataObjectStore` when composed (status survives a restart),
             // in-memory otherwise. ONE instance is shared three ways: the
@@ -1298,10 +1327,11 @@ let composeRAG (options: RagOptions) (app: ServerApp) : ServerApp =
                 | Some overridePipeline, None -> RagRuntime.nonOwning overridePipeline
                 | None, _ -> pipeline
 
-            // The Data Manager observer is appended to the app's own
-            // observers (e.g. KB's); each fires independently.
+            // The observers the options carry, then the ones the container
+            // holds, then the Data Manager's; each fires independently.
             let ingestionObservers =
-                options.IngestionObservers @ [ dataManagerIngestionObserver ]
+                RagRuntime.composeObservers ragLogger options.IngestionObservers registeredObservers
+                @ [ dataManagerIngestionObserver ]
 
             {
                 IngestionStatusStore = ingestionStatusStore
@@ -1349,7 +1379,10 @@ let composeRAG (options: RagOptions) (app: ServerApp) : ServerApp =
             )
 
         let s =
-            s.AddSingleton<RagRuntime>(System.Func<System.IServiceProvider, RagRuntime>(buildRuntime))
+            s.AddSingleton<RagRuntime>(
+                System.Func<System.IServiceProvider, RagRuntime>(fun sp ->
+                    buildRuntime (sp.GetServices<IIngestionStatusObserver>() |> List.ofSeq) sp)
+            )
 
         let s = s.AddSingleton<IVectorStore>(vectorStore)
 
@@ -1994,11 +2027,15 @@ module RagOptions =
             AI = AIOptions.withModuleAIContexts contexts options.AI
     }
 
+    /// **Adds** an observer of each chunk's ingestion, called beside every
+    /// `IIngestionStatusObserver` the container holds. The knowledge base
+    /// registers its own there, so a deployment passes none for it.
     let withIngestionObserver (observer: IIngestionStatusObserver) (options: RagOptions) : RagOptions = {
         options with
             IngestionObservers = options.IngestionObservers @ [ observer ]
     }
 
+    /// **Adds** several observers, as `withIngestionObserver` adds one.
     let withIngestionObservers (observers: IIngestionStatusObserver list) (options: RagOptions) : RagOptions = {
         options with
             IngestionObservers = options.IngestionObservers @ observers

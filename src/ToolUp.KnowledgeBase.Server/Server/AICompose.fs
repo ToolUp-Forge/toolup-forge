@@ -318,8 +318,10 @@ type internal KnowledgeBaseIndexInstanceValidator(serverConfig: ServerConfig, se
 /// **Adds** the knowledge base's built-in AI tools (`list_kb_documents`,
 /// `get_kb_document`) to the deployment's AI tools — which the AI tier
 /// registers when it is composed — and its registrations as a contribution
-/// under its own id. Call it on the composition root, on either side of
-/// `AICompose.withAI` / `RAGCompose.withRAG`:
+/// under its own id. Among them is its ingestion-status observer, so a root
+/// passes none to `RagOptions.withIngestionObserver`. Call it on the
+/// composition root, on either side of `AICompose.withAI` /
+/// `RAGCompose.withRAG`:
 ///
 ///     ServerApp.empty
 ///     |> ServerApp.withConfig config
@@ -369,8 +371,20 @@ let register (app: ServerApp) : ServerApp =
         s.AddSingleton<INarrativeIngestor>(fun (sp: IServiceProvider) ->
             KnowledgeBase.ServerApiNarrativeIngestor.create sp)
 
+    // The observer that settles a document's status as RAG ingests it. The
+    // knowledge base builds it, because it alone knows its attempt store and
+    // catalog, and RAG calls every observer the container holds. A deployment
+    // that composes no RAG never resolves it.
+    let registerIngestionObserver (s: IServiceCollection) : IServiceCollection =
+        s.AddSingleton<ToolUp.RAG.IngestionTypes.IIngestionStatusObserver>(fun (sp: IServiceProvider) ->
+            KnowledgeBase.ServerIngestionObserver.ofServices sp)
+
     let register (s: IServiceCollection) =
-        registerIndexInstanceValidator (registerNarrativeIngestor (registerLifecycleHook s))
+        s
+        |> registerLifecycleHook
+        |> registerNarrativeIngestor
+        |> registerIngestionObserver
+        |> registerIndexInstanceValidator
 
     // The knowledge base's registrations are a contribution under its own
     // id.

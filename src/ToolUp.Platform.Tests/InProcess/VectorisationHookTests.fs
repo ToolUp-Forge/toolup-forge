@@ -8,7 +8,11 @@ module ToolUp.Platform.Tests.InProcess.VectorisationHookTests
 // `VectorScope.Deployment` hard rule forbids.
 
 open System
+open System.Collections.Concurrent
+open System.Threading
 open Expecto
+open Microsoft.Extensions.DependencyInjection
+open Microsoft.Extensions.Hosting
 open ToolUp.Platform
 open ToolUp.Platform.Infra.IVectorStore
 open ToolUp.Platform.Infra.IEmbeddingProvider
@@ -24,6 +28,13 @@ open ToolUp.Platform.Audit
 open ToolUp.Platform.Compose
 open ToolUp.Platform.Files
 open ToolUp.Platform.Testing
+open ToolUp.Platform.BlobStorage
+open ToolUp.Platform.Tests.Contracts.InMemoryBlobStorage
+open ToolUp.Platform.Tests.Support
+open ToolUp.RAG
+open ToolUp.RAG.RAGCompose
+open KnowledgeBase.ServerKnowledgeCatalogStore
+open KnowledgeBase.ServerIndexStorage
 
 let private unitVec: float32 array =
     Array.init 8 (fun i -> if i = 0 then 1.0f else 0.0f)
@@ -292,18 +303,19 @@ let private stubProviderProfile =
     }
 
 /// A deployment with RAG composed and one vectorisation handler, so the
-/// post-save hook is registered.
-let private ragApp () : ServerApp =
+/// post-save hook is registered; `configure` finishes RAG's options.
+let private ragAppWith (configure: RagOptions -> RagOptions) : ServerApp =
     {
         ServerApp.empty with
             VectorisationHandlers = [ handler ]
     }
-    |> ServerApp.withStorage (
-        ToolUp.Platform.Tests.Contracts.InMemoryBlobStorage.InMemoryBlobStorage() :> BlobStorage.IBlobStorage
+    |> ServerApp.withStorage (InMemoryBlobStorage() :> IBlobStorage)
+    |> RAGCompose.withRAG (
+        RagOptions.create stubAiFactory stubProviderProfile (ConstantEmbedder())
+        |> configure
     )
-    |> ToolUp.RAG.RAGCompose.withRAG (
-        ToolUp.RAG.RAGCompose.RagOptions.create stubAiFactory stubProviderProfile (ConstantEmbedder())
-    )
+
+let private ragApp () : ServerApp = ragAppWith id
 
 let stagedTests =
     testList "RAG registrations are staged" [
@@ -437,5 +449,237 @@ let stagedTests =
             Expect.isFalse (ragCompose.Contains "GetService(typeof<") "RAGCompose reads services through tryService"
             Expect.isFalse (deps.Contains "GetService(typeof<") "KnowledgeApiDeps reads services through tryService"
             Expect.isFalse (ragCompose.Contains "ref None") "no empty ref cell waits for a later callback in RAGCompose"
+        }
+    ]
+
+// ─── The ingestion observers RAG composes ────────────────────────────
+//
+// RAG calls every observer the container holds beside the ones its options
+// carry. Composing the knowledge base puts its own there, over the storage,
+// the catalog and the channel the deployment runs with, so a document
+// uploaded to a deployment that passes RAG nothing still completes and is
+// announced. These drive the ingestion the host runs: the composed queue,
+// the hosted ingestion service, and the channel a subscriber listens to.
+
+/// What was published, as `(scope, key, payload)`.
+type private CapturingChannel() =
+    let published = ConcurrentQueue<string * string * string>()
+
+    member _.Published = List.ofSeq published
+
+    interface INotificationChannel with
+        member _.Publish(scope, notification) = async {
+            match notification with
+            | CustomNotification(key, payload) -> published.Enqueue(scope, key, payload)
+            | _ -> ()
+        }
+
+        member _.Subscribe(_, _) =
+            async.Return Unchecked.defaultof<NotificationSubscriptionId>
+
+        member _.Unsubscribe _ = async.Return()
+
+let private encryptedOver (inner: IBlobStorage) : IBlobStorage =
+    EncryptedBlobStorage.EncryptedBlobStorage(inner, SingleKeyResolver.create (Fakes.TestSecretStore())) :> IBlobStorage
+
+/// `app`'s registrations over the storage and channel the deployment runs
+/// with, as the composition root registers them.
+let private provide (storage: IBlobStorage) (channel: INotificationChannel) (app: ServerApp) : ServiceProvider =
+    let services =
+        ServiceCollection()
+            .AddSingleton<IBlobStorage>(storage)
+            .AddSingleton<INotificationChannel>(channel)
+            .AddSingleton<ILogger>(Logger.silent)
+
+    (TestSubstrate.applyServiceConfig app services).BuildServiceProvider()
+
+let private withKnowledgeBase = ToolUp.KnowledgeBase.Server.AICompose.register
+
+let private composedObservers (sp: IServiceProvider) : IIngestionStatusObserver list =
+    (RagRuntime.resolve sp).IngestionObservers
+
+/// Upload one document through the knowledge base over `sp`'s queue while
+/// the composed ingestion service runs, and answer it with what the channel
+/// was told by the time the document settled. The upload path itself is
+/// given a silent channel, so every announcement is an observer's.
+let private uploadThrough
+    (sp: ServiceProvider)
+    (storage: IBlobStorage)
+    (catalog: IKnowledgeCatalogStore)
+    (channel: CapturingChannel)
+    =
+    async {
+        let container = "team-1671"
+
+        let ingestion =
+            sp.GetServices<IHostedService>()
+            |> Seq.filter (fun hosted -> hosted :? IngestionService.IngestionBackgroundService)
+            |> Seq.exactlyOne
+
+        do! ingestion.StartAsync CancellationToken.None |> Async.AwaitTask
+
+        try
+            let deps =
+                KbVersioningTests.mkDeps storage (sp.GetRequiredService<IngestionQueue>()) None false container
+                |> KnowledgeBase.ServerApiDeps.KnowledgeApiDeps.withCatalogStore catalog
+
+            let! uploaded =
+                KnowledgeBase.ServerApiDocuments.uploadDocument deps (KbVersioningTests.csvOf 300 "0299") "data.csv"
+
+            let deadline = DateTimeOffset.UtcNow.AddSeconds 20.0
+
+            while channel.Published.IsEmpty && DateTimeOffset.UtcNow < deadline do
+                do! Async.Sleep 25
+
+            let! read = catalog.TryGetDocument(container, uploaded.Id)
+
+            let settled =
+                Expect.wantSome (Expect.wantOk read "the catalog reads") "the document is held"
+
+            return settled, channel.Published
+        finally
+            ingestion.StopAsync(CancellationToken.None).GetAwaiter().GetResult()
+    }
+
+/// The one announcement a completed `document` makes, to its uploader.
+let private completionOf (document: SharedTypes.KnowledgeDocument) = [
+    "user-1",
+    SharedTypes.IngestionStatusNotificationKey,
+    sprintf
+        """{"DocumentId":"%s","FileName":"data.csv","Outcome":"Complete","ChunkCount":%d,"ErrorReason":"","UploadedBy":"user-1"}"""
+        document.Id
+        document.ChunkCount
+]
+
+let private expectCompleted (document: SharedTypes.KnowledgeDocument, announced) =
+    Expect.equal document.Status (SharedTypes.Complete document.ChunkCount) "the document completed"
+    Expect.equal announced (completionOf document) "its completion was announced to its uploader, once"
+
+let private silentObserver () =
+    { new IIngestionStatusObserver with
+        member _.OnChunkIndexed _ = async.Return()
+        member _.OnChunkFailed(_, _) = async.Return()
+    }
+
+let observerTests =
+    testList "RAG composes the ingestion observers the container holds" [
+        testAsync "a knowledge base composed with RAG announces a completed ingestion, with no observer passed" {
+            let storage = InMemoryBlobStorage() :> IBlobStorage
+            let channel = CapturingChannel()
+            use sp = ragApp () |> withKnowledgeBase |> provide storage channel
+
+            let! outcome = uploadThrough sp storage (BlobKnowledgeCatalogStore.forStorage storage) channel
+            expectCompleted outcome
+        }
+
+        testAsync "the same under encrypted blob storage" {
+            let inner = InMemoryBlobStorage() :> IBlobStorage
+            let storage = encryptedOver inner
+            let channel = CapturingChannel()
+            use sp = ragApp () |> withKnowledgeBase |> provide storage channel
+
+            let! outcome = uploadThrough sp storage (BlobKnowledgeCatalogStore.forStorage storage) channel
+            expectCompleted outcome
+
+
+            let! held = inner.Download("team-1671", indexBlobName)
+            let held = Expect.wantOk held "the index is stored"
+
+            Expect.isFalse
+                ((Text.Encoding.UTF8.GetString held).Contains "data.csv")
+                "the observer settled the document in the encrypted store: the index at rest is ciphertext"
+        }
+
+        testAsync "the knowledge base's observer settles a document in the catalog the deployment composes" {
+            let storage = InMemoryBlobStorage() :> IBlobStorage
+            let catalog = BlobKnowledgeCatalogStore.forStorage (InMemoryBlobStorage())
+            let channel = CapturingChannel()
+
+            use sp =
+                ragApp ()
+                |> withKnowledgeBase
+                |> KnowledgeBase.Server.withKnowledgeCatalogStore catalog
+                |> provide storage channel
+
+            let! outcome = uploadThrough sp storage catalog channel
+            expectCompleted outcome
+        }
+
+        testAsync "a knowledge base observer also passed by hand leaves one: the composed one" {
+            // What a root can build by hand under encryption: an observer over
+            // the store it was given, which is not the one documents are in,
+            // and with no channel.
+            let inner = InMemoryBlobStorage() :> IBlobStorage
+            let storage = encryptedOver inner
+
+            let byHand =
+                KnowledgeBase.Server.makeIngestionStatusObserver inner None Logger.silent
+
+            let channel = CapturingChannel()
+
+            use sp =
+                ragAppWith (RagOptions.withIngestionObserver byHand)
+                |> withKnowledgeBase
+                |> provide storage channel
+
+            let observers = composedObservers sp
+            Expect.hasLength observers 2 "the knowledge base's observer, once, and the Data Manager's"
+
+            Expect.isFalse
+                (observers |> List.exists (fun o -> obj.ReferenceEquals(o, byHand)))
+                "the one kept is over the storage and channel the deployment runs with"
+
+            let! outcome = uploadThrough sp storage (BlobKnowledgeCatalogStore.forStorage storage) channel
+            expectCompleted outcome
+        }
+
+        test "a knowledge base observer also registered by hand leaves one: the composed one" {
+            let byHand =
+                KnowledgeBase.Server.makeIngestionStatusObserver (InMemoryBlobStorage()) None Logger.silent
+
+            use sp =
+                ragApp ()
+                |> ServerApp.addServiceConfig (fun s -> s.AddSingleton<IIngestionStatusObserver>(byHand))
+                |> withKnowledgeBase
+                |> provide (InMemoryBlobStorage()) (CapturingChannel())
+
+            let observers = composedObservers sp
+            Expect.hasLength observers 2 "the knowledge base's observer, once, and the Data Manager's"
+
+            Expect.isFalse
+                (observers |> List.exists (fun o -> obj.ReferenceEquals(o, byHand)))
+                "the one kept is over the storage and channel the deployment runs with"
+        }
+
+        test "a knowledge base observer passed by hand is kept when the container holds none" {
+            let byHand =
+                KnowledgeBase.Server.makeIngestionStatusObserver (InMemoryBlobStorage()) None Logger.silent
+
+            use sp =
+                ragAppWith (RagOptions.withIngestionObserver byHand)
+                |> provide (InMemoryBlobStorage()) (CapturingChannel())
+
+            let observers = composedObservers sp
+            Expect.hasLength observers 2 "the one passed, and the Data Manager's"
+            Expect.isTrue (obj.ReferenceEquals(observers.Head, byHand)) "the one passed is the one called"
+        }
+
+        test "unrelated observers are all kept, whether passed or registered, of one type or not" {
+            let passed = silentObserver ()
+            let registered = silentObserver ()
+
+            use sp =
+                ragAppWith (RagOptions.withIngestionObserver passed)
+                |> ServerApp.addServiceConfig (fun s -> s.AddSingleton<IIngestionStatusObserver>(registered))
+                |> withKnowledgeBase
+                |> provide (InMemoryBlobStorage()) (CapturingChannel())
+
+            let observers = composedObservers sp
+            Expect.hasLength observers 4 "both, the knowledge base's and the Data Manager's"
+
+            for observer in [ passed; registered ] do
+                Expect.isTrue
+                    (observers |> List.exists (fun o -> obj.ReferenceEquals(o, observer)))
+                    "an observer equal to no other is called"
         }
     ]

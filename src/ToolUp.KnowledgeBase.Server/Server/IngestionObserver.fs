@@ -8,6 +8,8 @@ open KnowledgeBase.ServerKnowledgeCatalogStore
 open KnowledgeBase.ServerIndexStorage
 open KnowledgeBase.ServerJsonHelpers
 open ToolUp.Platform.Infra
+open ToolUp.Platform.Compose
+open ToolUp.RAG.IngestionTypes
 
 // ─── The knowledge base's ingestion attempts ──────────────────────
 //
@@ -194,6 +196,22 @@ type KnowledgeAttemptStore
         member _.Forget(container, docId) =
             forgetIngestionAttempt storage container docId
 
+/// The knowledge base's observer. A deployment runs one knowledge base, so
+/// any two of these are equal whatever each was built over: RAG calls equal
+/// observers once, and keeps the one the container holds. A root that still
+/// passes one by hand is then observed once, through the storage, catalog and
+/// channel the deployment runs with.
+[<Sealed>]
+type internal KnowledgeIngestionObserver(observer: IIngestionStatusObserver) =
+    override _.Equals(other: obj) = other :? KnowledgeIngestionObserver
+
+    override _.GetHashCode() =
+        typeof<KnowledgeIngestionObserver>.GetHashCode()
+
+    interface IIngestionStatusObserver with
+        member _.OnChunkIndexed job = observer.OnChunkIndexed job
+        member _.OnChunkFailed(job, error) = observer.OnChunkFailed(job, error)
+
 /// The knowledge base's ingestion-status observer over an explicit
 /// `IKnowledgeCatalogStore`, announcing each terminal transition through
 /// `notificationChannel` to the document's uploader.
@@ -202,11 +220,13 @@ let makeIngestionStatusObserverWithCatalog
     (catalog: IKnowledgeCatalogStore)
     (notificationChannel: INotificationChannel option)
     (logger: ILogger)
-    : ToolUp.RAG.IngestionTypes.IIngestionStatusObserver =
-    ToolUp.RAG.IngestionObserver.create
-        (KnowledgeAttemptStore(storage, catalog, notificationChannel, logger))
-        notificationChannel
-        logger
+    : IIngestionStatusObserver =
+    KnowledgeIngestionObserver(
+        ToolUp.RAG.IngestionObserver.create
+            (KnowledgeAttemptStore(storage, catalog, notificationChannel, logger))
+            notificationChannel
+            logger
+    )
 
 /// The knowledge base's ingestion-status observer: the one RAG observer over
 /// a `KnowledgeAttemptStore`, announcing each terminal transition through
@@ -217,9 +237,34 @@ let makeIngestionStatusObserver
     (storage: IBlobStorage)
     (notificationChannel: INotificationChannel option)
     (logger: ILogger)
-    : ToolUp.RAG.IngestionTypes.IIngestionStatusObserver =
+    : IIngestionStatusObserver =
     makeIngestionStatusObserverWithCatalog
         storage
         (BlobKnowledgeCatalogStore.forStorage storage)
         notificationChannel
         logger
+
+/// A service the composition root registers for every deployment.
+let private composed<'T> (services: IServiceProvider) : 'T =
+    ServiceComposition.tryService<'T> services
+    |> Option.defaultWith (fun () ->
+        invalidOp
+            $"The knowledge base's ingestion observer needs an {typeof<'T>.Name} and none is registered. The ServerApp composition registers one unconditionally; a host that bypasses it must register one.")
+
+/// The observer over what the running deployment composed: its `IBlobStorage`
+/// (the encrypted one where encryption is composed), its
+/// `IKnowledgeCatalogStore` or the blob-backed one over that storage, and its
+/// notification channel. They are the services the knowledge API reads, so an
+/// upload and its completion meet in one place.
+let internal ofServices (services: IServiceProvider) : IIngestionStatusObserver =
+    let storage = composed<IBlobStorage> services
+
+    let catalog =
+        ServiceComposition.tryService<IKnowledgeCatalogStore> services
+        |> Option.defaultWith (fun () -> BlobKnowledgeCatalogStore.forStorage storage)
+
+    makeIngestionStatusObserverWithCatalog
+        storage
+        catalog
+        (ServiceComposition.tryService<INotificationChannel> services)
+        (composed<ILogger> services)

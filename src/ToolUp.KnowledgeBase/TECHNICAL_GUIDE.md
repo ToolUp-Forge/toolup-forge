@@ -58,7 +58,11 @@ The gate is `mode = DefaultKnowledgeBase | ConfiguredKnowledgeBase _`, applied b
 
 ### 2. `IIngestionStatusObserver` registration
 
-`KnowledgeBase.Server.makeIngestionStatusObserver` returns an `IIngestionStatusObserver` (interface from `ToolUp.RAG.IngestionTypes`). The composition root passes it into `composeWithRAG`. Server-side wiring stays explicit — the `KnowledgeBaseMode` DU governs *client* auto-injection only; the server side remains the deployment's responsibility, mirroring DataManager's `fileManagementApi` wiring.
+`ToolUp.KnowledgeBase.Server.AICompose.register` registers the knowledge base's `IIngestionStatusObserver` (interface from `ToolUp.RAG.IngestionTypes`) in the container, and RAG calls every observer the container holds beside the ones in `RagOptions.IngestionObservers`. The composition root passes nothing. The knowledge base builds the observer, because it alone knows its attempt store and its catalog; RAG takes no reference to it.
+
+The observer reads what the running deployment composed: the `IBlobStorage` the container resolves (the encrypted one where encryption is composed), the registered `IKnowledgeCatalogStore` or the blob-backed one over that storage, and the `INotificationChannel`, so a finished ingestion is announced to its uploader.
+
+A root that also passes `KnowledgeBase.Server.makeIngestionStatusObserver` to `RagOptions.withIngestionObserver` is observed once: the container's observer is called, the passed one is not, and the log says so. An external knowledge base does not call `register`; it registers its own observer in the container, or passes it to `RagOptions.withIngestionObserver`.
 
 The observer's `OnChunkIndexed` updates the KB's per-document ingestion status index and publishes `IngestionStatusUpdate` notifications. `OnChunkFailed` records the error and publishes a failure notification. Both are `Async<unit>` and identity is by-value (`IngestionJob.DocumentId : string`), satisfying Phase 9c portability rules.
 
