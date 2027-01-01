@@ -3,6 +3,17 @@
 # Do not edit by hand. Drift in EITHER direction fails the gate (Phase 618): a
 # removal is breaking and must be reviewed; an addition is non-breaking but must
 # still be folded into this file in the same PR.
+ToolUp.Platform.RequestItemKey`1 (struct)
+ToolUp.Platform.RequestItemKey`1.RawKey : System.Object { get }
+ToolUp.Platform.RequestItems (class)
+ToolUp.Platform.RequestItems.createUnique`1() : ToolUp.Platform.RequestItemKey`1[T]
+ToolUp.Platform.RequestItems.create`1(System.String) : ToolUp.Platform.RequestItemKey`1[T]
+ToolUp.Platform.RequestItems.removeFrom`1(System.Collections.Generic.IDictionary`2[System.Object, System.Object], ToolUp.Platform.RequestItemKey`1[T]) : System.Void
+ToolUp.Platform.RequestItems.remove`1(Microsoft.AspNetCore.Http.HttpContext, ToolUp.Platform.RequestItemKey`1[T]) : System.Void
+ToolUp.Platform.RequestItems.setIn`1(System.Collections.Generic.IDictionary`2[System.Object, System.Object], ToolUp.Platform.RequestItemKey`1[T], T) : System.Void
+ToolUp.Platform.RequestItems.set`1(Microsoft.AspNetCore.Http.HttpContext, ToolUp.Platform.RequestItemKey`1[T], T) : System.Void
+ToolUp.Platform.RequestItems.tryGetFrom`1(System.Collections.Generic.IDictionary`2[System.Object, System.Object], ToolUp.Platform.RequestItemKey`1[T]) : Microsoft.FSharp.Core.FSharpOption`1[T]
+ToolUp.Platform.RequestItems.tryGet`1(Microsoft.AspNetCore.Http.HttpContext, ToolUp.Platform.RequestItemKey`1[T]) : Microsoft.FSharp.Core.FSharpOption`1[T]
 ToolUp.Remoting.AspNetCore.AppBuilderExtensions (class)
 ToolUp.Remoting.AspNetCore.AppBuilderExtensions.IApplicationBuilder.UseRemoting`1(Microsoft.AspNetCore.Builder.IApplicationBuilder, ToolUp.Remoting.Server.RemotingOptions`2[Microsoft.AspNetCore.Http.HttpContext, t]) : System.Void
 ToolUp.Remoting.AspNetCore.Extensions (class)

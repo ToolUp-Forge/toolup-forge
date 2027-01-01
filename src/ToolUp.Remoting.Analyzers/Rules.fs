@@ -122,6 +122,19 @@ module Rules =
                 "None: the wrong row is updated, or none, and nothing refuses it, which is why this rule exists."
             Since = "0.43.0"
         }
+        {
+            Id = "TUA005"
+            Title = "`JsonSerializerOptions` constructed without `PlatformJson` or `FableConverters`"
+            Severity = "Warning"
+            OptIn = false
+            Rationale =
+                "A bare `System.Text.Json.JsonSerializerOptions` omits the Fable/F# converter set, so F# `option`, record and discriminated-union values silently serialise into bare-STJ shapes that fail on Fable or round-trip readers."
+            Sanctioned =
+                "`PlatformJson.options`, `JsonSerializerOptions(PlatformJson.options, WriteIndented = true)` when overriding a setting, or `FableConverters.create ()` when adding a converter. A construction whose arguments name `PlatformJson` or `FableConverters`, or that sits inside the `FableConverters` or `PlatformJson` module definition, is not flagged."
+            RuntimeHalf =
+                "None: bare STJ silently serialises F# types into incompatible shapes without throwing, which is why this rule exists."
+            Since = "0.57.0"
+        }
     ]
 
     let tryFind (id: string) =

@@ -315,8 +315,11 @@ let private decide (ctx: HttpContext) (ip: string) : Async<Decision> = async {
                                         // seam that avoids widening
                                         // `IExternalCompletionSink`).
                                         verified
-                                        |> Option.iter (fun a ->
-                                            ctx.Items[SignedOutcomeVerifier.ContextItemKey] <- box a)
+                                        |> Option.iter (
+                                            RequestItems.set
+                                                ctx
+                                                (RequestItems.create SignedOutcomeVerifier.ContextItemKey)
+                                        )
 
                                         let! resolution = sink.ResolveExternal(record.Handle, record.JobRunId, outcome)
 

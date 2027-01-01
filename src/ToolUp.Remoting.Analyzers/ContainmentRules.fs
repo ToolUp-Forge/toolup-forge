@@ -1,11 +1,12 @@
 namespace ToolUp.Remoting.Analyzers
 
 // =============================================================================
-// Phase 776 — TUA001–TUA003, the containment rules
+// TUA001–TUA003 & TUA005, the containment rules
 // =============================================================================
 //
-// Three syntactic rules, each the compile-time half of a runtime check (the
-// metadata, rationale and sanctioned forms live in `Rules.fs`):
+// Four syntactic rules, each the compile-time half of a runtime check or
+// wire-shape invariant (the metadata, rationale and sanctioned forms live in
+// `Rules.fs`):
 //
 //   * TUA001 — container resolution (`GetService` / `GetRequiredService` /
 //     `GetServices` / the keyed forms / `RequestServices`) outside service
@@ -21,9 +22,13 @@ namespace ToolUp.Remoting.Analyzers
 //     `PlatformHttpClient`.
 //   * TUA003 — `Async.RunSynchronously` outside a program entry point.
 //     Sanctioned by shape: an occurrence inside an `[<EntryPoint>]` binding.
+//   * TUA005 — a `JsonSerializerOptions` constructed without seeding from
+//     `PlatformJson` or `FableConverters`. Sanctioned by shape: a construction
+//     whose arguments name `PlatformJson` or `FableConverters`, or that sits
+//     inside the `FableConverters` or `PlatformJson` module definition.
 //
 // The untyped tree cannot see types, so each rule matches NAMES. That is the
-// trade the Phase 195 analyser already made: no project options, so it runs
+// trade the remoting analyser already made: no project options, so it runs
 // in the editor, on the CLI and over a whole tree in seconds. A name-match
 // can over-report (a user type with a `GetService` method of its own), which
 // is why the in-repo gate carries a reasoned inventory rather than treating
@@ -109,6 +114,40 @@ module ContainmentRules =
         | [] -> false
         | _ -> (List.last ids).idText = "HttpClient"
 
+    let private isJsonSerializerOptionsType (ids: Ident list) =
+        match ids with
+        | [] -> false
+        | _ -> (List.last ids).idText = "JsonSerializerOptions"
+
+    let private isSanctionedJsonProvider (name: string) =
+        name = "PlatformJson" || name = "FableConverters"
+
+    let private jsonProviderDefinitionRanges (input: ParsedInput) : ResizeArray<range> =
+        let ranges = ResizeArray<range>()
+
+        let rec walkDecls (decls: SynModuleDecl list) =
+            for decl in decls do
+                match decl with
+                | SynModuleDecl.NestedModule(moduleInfo = SynComponentInfo(longId = ids); decls = nested; range = r) ->
+                    match ids with
+                    | _ :: _ when isSanctionedJsonProvider (List.last ids).idText -> ranges.Add r
+                    | _ -> ()
+
+                    walkDecls nested
+                | _ -> ()
+
+        match input with
+        | ParsedInput.ImplFile(ParsedImplFileInput(contents = modules)) ->
+            for SynModuleOrNamespace(longId = ids; decls = decls; range = r) in modules do
+                match ids with
+                | _ :: _ when isSanctionedJsonProvider (List.last ids).idText -> ranges.Add r
+                | _ -> ()
+
+                walkDecls decls
+        | ParsedInput.SigFile _ -> ()
+
+        ranges
+
     let private attributeNames (attrs: SynAttributes) =
         attrs
         |> List.collect _.Attributes
@@ -128,8 +167,10 @@ module ContainmentRules =
 
         member val Resolutions = ResizeArray<range>()
         member val HttpClientConstructions = ResizeArray<range * range>()
+        member val JsonOptionsConstructions = ResizeArray<range * range>()
         member val RunSynchronously = ResizeArray<range>()
         member val PlatformHttpClientMentions = ResizeArray<range>()
+        member val SanctionedJsonMentions = ResizeArray<range>()
         member val RegistrationArguments = ResizeArray<range>()
         member val ProviderImplementations = ResizeArray<range>()
         member val EntryPoints = ResizeArray<range>()
@@ -159,11 +200,18 @@ module ContainmentRules =
             if ids |> List.exists (fun i -> i.idText = "PlatformHttpClient") then
                 this.PlatformHttpClientMentions.Add expr.Range
 
+            if ids |> List.exists (fun i -> isSanctionedJsonProvider i.idText) then
+                this.SanctionedJsonMentions.Add expr.Range
+
             match expr with
             | SynExpr.New(targetType = SynType.LongIdent(SynLongIdent(id = typeIds)); expr = args; range = r) when
                 isHttpClientType typeIds
                 ->
                 this.HttpClientConstructions.Add(r, args.Range)
+            | SynExpr.New(targetType = SynType.LongIdent(SynLongIdent(id = typeIds)); expr = args; range = r) when
+                isJsonSerializerOptionsType typeIds
+                ->
+                this.JsonOptionsConstructions.Add(r, args.Range)
             | SynExpr.App(funcExpr = f; argExpr = args; range = r) ->
                 let curried =
                     match List.rev (idsOf (applicationHead f)) with
@@ -176,6 +224,8 @@ module ContainmentRules =
                 match appliedName f with
                 | Some name when isRegistrationCall name -> this.RegistrationArguments.Add args.Range
                 | Some "HttpClient" when isHttpClientType (idsOf f) -> this.HttpClientConstructions.Add(r, args.Range)
+                | Some "JsonSerializerOptions" when isJsonSerializerOptionsType (idsOf f) ->
+                    this.JsonOptionsConstructions.Add(r, args.Range)
                 | _ -> ()
             | _ -> ()
 
@@ -203,7 +253,16 @@ module ContainmentRules =
             |> Seq.filter (fun r -> not (within c.EntryPoints r))
             |> Seq.map (fun r -> { Code = "TUA003"; Range = r })
 
-        Seq.concat [ tua001; tua002; tua003 ]
+        let jsonProviderDefs = jsonProviderDefinitionRanges input
+
+        let tua005 =
+            c.JsonOptionsConstructions
+            |> Seq.filter (fun (r, args) ->
+                not (within jsonProviderDefs r)
+                && not (c.SanctionedJsonMentions |> Seq.exists (Range.rangeContainsRange args)))
+            |> Seq.map (fun (r, _) -> { Code = "TUA005"; Range = r })
+
+        Seq.concat [ tua001; tua002; tua003; tua005 ]
         |> Seq.sortBy (fun f -> f.Range.StartLine, f.Range.StartColumn, f.Code)
         |> List.ofSeq
 

@@ -1883,6 +1883,10 @@ ToolUp.AI.ToolContext.Channel : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.AI.P
 ToolUp.AI.ToolContext.Request : Microsoft.AspNetCore.Http.HttpContext { get }
 ToolUp.AI.ToolContext.Scope : ToolUp.Platform.StorageScope { get }
 ToolUp.AI.ToolContextModule (class)
+ToolUp.AI.ToolContextModule.ActiveModuleKey : ToolUp.Platform.RequestItemKey`1[System.String] { get }
+ToolUp.AI.ToolContextModule.ConversationIdKey : ToolUp.Platform.RequestItemKey`1[System.Guid] { get }
+ToolUp.AI.ToolContextModule.StreamEmitterKey : ToolUp.Platform.RequestItemKey`1[ToolUp.AI.StreamEmitter] { get }
+ToolUp.AI.ToolContextModule.TaskIdKey : ToolUp.Platform.RequestItemKey`1[System.Guid] { get }
 ToolUp.AI.ToolContextModule.channelOfItems(Microsoft.AspNetCore.Http.HttpContext) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.AI.PromptChannel]
 ToolUp.AI.ToolContextModule.emitAction(Microsoft.AspNetCore.Http.HttpContext, System.String, System.String, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]
 ToolUp.AI.ToolContextModule.ofRequest(Microsoft.AspNetCore.Http.HttpContext) : ToolUp.AI.ToolContext

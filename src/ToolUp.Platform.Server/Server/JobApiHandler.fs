@@ -144,12 +144,6 @@ let declareProtected (handler: string) (services: IServiceCollection) : IService
 let ProtectedHandlerRefusal =
     "This job runs platform work for your scope; only a platform administrator can cancel, disable or enable it."
 
-/// The `HttpContext.Items` key the scope-resolution middleware records the
-/// request's `ResolvedScope` under (`ScopeResolution.ItemsKey`, which
-/// compiles after this file). Only a `ResolvedScope` value is honoured there.
-[<Literal>]
-let private ResolvedScopeItemsKey = "ToolUp.ResolvedScope"
-
 let jobApi (ctx: HttpContext) : JobApi =
 
     let scheduler =
@@ -181,15 +175,9 @@ let jobApi (ctx: HttpContext) : JobApi =
     let declared = declarations.WireSchedulable
     let protectedHandlers = declarations.Protected
 
-    // The scope the middleware resolved and recorded for this
-    // request. `ScopeResolution.forRequest` compiles after this file, so the
-    // record is read here by its key; `ScopeChokePointTests` pins that the
-    // two agree. A type test, never a construction: a value that is not a
-    // `ResolvedScope` is ignored.
+    // The scope the middleware resolved and recorded for this request.
     let requestScope =
-        match ctx.Items.TryGetValue ResolvedScopeItemsKey with
-        | true, (:? ResolvedScope as scope) -> Some scope
-        | _ -> None
+        ToolUp.Platform.Scope.StorageScopeResolver.ScopeResolution.tryForRequest ctx
 
     let ensureWriteAllowed () : Async<Result<unit, string>> =
         WriteGate.requireDescribed (WriteGate.teamsOf ctx) WriteGate.Surface.Jobs "manage scheduled jobs" accessContext

@@ -83,6 +83,10 @@ open ToolUp.Platform.Config
 [<Literal>]
 let ServiceAccountPrincipalItemsKey = "ToolUp.ServiceAccountPrincipal"
 
+/// Typed request-item key for the validated `ServiceAccountPrincipal`.
+let ServiceAccountPrincipalKey: RequestItemKey<ServiceAccountPrincipal> =
+    RequestItems.create<ServiceAccountPrincipal> ServiceAccountPrincipalItemsKey
+
 [<Literal>]
 let AuthorizationHeader = "Authorization"
 
@@ -311,8 +315,8 @@ type ServiceAccountTokenMiddleware(next: RequestDelegate) =
                         emitDenial ctx code description
                         do! writeUnauthorized ctx code description
                     | Ok principal ->
-                        ctx.Items[ShareTokenAuth.ShareTokenClaimItemsKey] <- box (claimFor principal)
-                        ctx.Items[ServiceAccountPrincipalItemsKey] <- box principal
+                        RequestItems.set ctx ShareTokenAuth.ShareTokenClaimKey (claimFor principal)
+                        RequestItems.set ctx ServiceAccountPrincipalKey principal
                         meterRequest ctx principal
                         do! next.Invoke(ctx)
         }

@@ -67,11 +67,15 @@ module AIRequest =
         AccessContext.ofItems request.Items
         |> Option.iter (AccessContext.stamp background.Items)
 
-        background.Items[ToolUp.Platform.Scope.GrantPolicyGuard.ModuleGrantsItemsKey] <-
-            box (ToolUp.Platform.Scope.GrantPolicyGuard.grantsFromItems request.Items)
+        RequestItems.set
+            background
+            ToolUp.Platform.Scope.GrantPolicyGuard.ModuleGrantsKey
+            (ToolUp.Platform.Scope.GrantPolicyGuard.grantsFromItems request.Items)
 
-        background.Items[ToolUp.Platform.Scope.GrantConsentStore.ModuleGrantConsentsItemsKey] <-
-            box (ToolUp.Platform.Scope.GrantConsentStore.consentVerdictsFromItems request.Items)
+        RequestItems.set
+            background
+            ToolUp.Platform.Scope.GrantConsentStore.ModuleGrantConsentsKey
+            (ToolUp.Platform.Scope.GrantConsentStore.consentVerdictsFromItems request.Items)
 
         ToolUp.Platform.Scope.StorageScopeResolver.ScopeResolution.carry
             background
@@ -159,18 +163,28 @@ module ToolContext =
         [<Literal>]
         let ActiveModule = "ToolUp.AI.ActiveModule"
 
-    let private guidItem (ctx: HttpContext) (key: string) : Guid option =
-        match ctx.Items.TryGetValue key with
-        | true, (:? Guid as value) -> Some value
-        | _ -> None
+    /// Typed request-item key for the conversation id carried for a tool call.
+    let ConversationIdKey: RequestItemKey<Guid> =
+        RequestItems.create<Guid> ItemsKeys.ConversationId
+
+    /// Typed request-item key for the AI task id carried for a tool call.
+    let TaskIdKey: RequestItemKey<Guid> = RequestItems.create<Guid> ItemsKeys.TaskId
+
+    /// Typed request-item key for the turn's stream emitter carried for a tool call.
+    let StreamEmitterKey: RequestItemKey<StreamEmitter> =
+        RequestItems.create<StreamEmitter> ItemsKeys.StreamEmitter
+
+    /// Typed request-item key for the active module id carried for a tool call.
+    let ActiveModuleKey: RequestItemKey<string> =
+        RequestItems.create<string> ItemsKeys.ActiveModule
 
     /// The prompt channel a request carries on its items, or `None`.
     let channelOfItems (ctx: HttpContext) : PromptChannel option =
-        match guidItem ctx ItemsKeys.ConversationId, ctx.Items.TryGetValue ItemsKeys.StreamEmitter with
-        | Some conversationId, (true, (:? StreamEmitter as emitter)) ->
+        match RequestItems.tryGet ctx ConversationIdKey, RequestItems.tryGet ctx StreamEmitterKey with
+        | Some conversationId, Some emitter ->
             Some {
                 ConversationId = conversationId
-                TaskId = guidItem ctx ItemsKeys.TaskId |> Option.defaultValue Guid.Empty
+                TaskId = RequestItems.tryGet ctx TaskIdKey |> Option.defaultValue Guid.Empty
                 Emit = emitter.Emit
             }
         | _ -> None
@@ -188,9 +202,8 @@ module ToolContext =
             Scope = AIRequest.scopeOf access
             Channel = channelOfItems ctx
             ActiveModule =
-                match ctx.Items.TryGetValue ItemsKeys.ActiveModule with
-                | true, (:? string as m) when not (String.IsNullOrWhiteSpace m) -> Some m
-                | _ -> None
+                RequestItems.tryGet ctx ActiveModuleKey
+                |> Option.filter (String.IsNullOrWhiteSpace >> not)
             ActivePage = None
             Cancel = CancellationToken.None
         }
@@ -198,17 +211,14 @@ module ToolContext =
     /// Stamp `tool`'s channel and active module onto its request's items, for
     /// a consumer executor that reads them there. The one write of the carry.
     let stamp (tool: ToolContext) : unit =
-        let items = tool.Request.Items
-
         match tool.Channel with
         | Some channel ->
-            items[ItemsKeys.ConversationId] <- box channel.ConversationId
-            items[ItemsKeys.TaskId] <- box channel.TaskId
-            items[ItemsKeys.StreamEmitter] <- box ({ Emit = channel.Emit }: StreamEmitter)
+            RequestItems.set tool.Request ConversationIdKey channel.ConversationId
+            RequestItems.set tool.Request TaskIdKey channel.TaskId
+            RequestItems.set tool.Request StreamEmitterKey ({ Emit = channel.Emit }: StreamEmitter)
         | None -> ()
 
-        tool.ActiveModule
-        |> Option.iter (fun m -> items[ItemsKeys.ActiveModule] <- box m)
+        tool.ActiveModule |> Option.iter (RequestItems.set tool.Request ActiveModuleKey)
 
     /// Publish a `Notification.ModuleAction` to the caller's per-user
     /// notification stream: the client shell's `ModuleActionReceived` handler

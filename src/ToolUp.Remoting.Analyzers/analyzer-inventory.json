@@ -490,6 +490,60 @@
       "sites": {
         "src/Reporting/HtmlPdf/BrowserHost.fs": 1
       }
+    },
+    {
+      "rule": "TUA005",
+      "reason": "External vendor and third-party wire DTOs (Microsoft Graph, Google Directory/Gmail, Docker Engine REST, SendGrid v3, outbound webhook receivers) whose casing and null-handling are dictated by the remote API rather than Fable.",
+      "sites": {
+        "src/AuthProviders/EntraDirectory/EntraDirectory.fs": 1,
+        "src/AuthProviders/GoogleDirectory/GoogleDirectory.fs": 1,
+        "src/ContainerSchedulers/DockerLocal/DockerLocalContainerScheduler.fs": 1,
+        "src/NotificationChannels/Email/SendGrid/SendGridNotificationSink.fs": 1,
+        "src/ToolUp.Platform.Server/Server/WebhookDispatcher.fs": 1
+      }
+    },
+    {
+      "rule": "TUA005",
+      "reason": "Raw JsonNode/JsonObject.ToJsonString formatting and canonical signing writers (no F# domain types serialised through STJ reflection).",
+      "sites": {
+        "src/ToolUp.Platform.Server/Server/ApplianceProfile.fs": 1,
+        "src/ToolUp.Platform.Server/Server/ConfigDriftDetector.fs": 1,
+        "src/ToolUp.Platform.Server/Server/EntitlementToken.fs": 1,
+        "src/ToolUp.PublicRendering/Server/StaticExport.fs": 1
+      }
+    },
+    {
+      "rule": "TUA005",
+      "reason": "Standalone public client-search JSON index using minimal relaxed escaping with byte-pinned output.",
+      "sites": {
+        "src/ToolUp.PublicRendering/Server/SearchIndexEmitter.fs": 1
+      }
+    },
+    {
+      "rule": "TUA005",
+      "reason": "Flat string-map codecs (deploy-record seal token and local dev secret file) intentionally readable with BCL STJ and no converter set.",
+      "sites": {
+        "src/ToolUp.ArtefactSigning/Server/DeployRecordSealing.fs": 1,
+        "src/ToolUp.Platform.Server/Server/Infra/FileSecretStore.fs": 1
+      }
+    },
+    {
+      "rule": "TUA005",
+      "reason": "Persisted on-disk blob and audit-event stores whose camelCase or default-encoder byte format is pinned by existing stored documents and tests.",
+      "sites": {
+        "src/ToolUp.Platform.Server/Server/Infra/PersistentEventStore.fs": 1,
+        "src/ToolUp.Platform.Server/Server/Infra/PlatformAdminStore.fs": 1,
+        "src/ToolUp.Platform.Server/Server/Scope/PermissionStore.fs": 1,
+        "src/ToolUp.Platform.Server/Server/Teams/TeamManagement.fs": 1,
+        "src/ToolUp.PublicRendering/Server/PublicationReads.fs": 1
+      }
+    },
+    {
+      "rule": "TUA005",
+      "reason": "Copy-constructs from the module-level `options` built via `FableConverters.create ()` to prepend the legacy fact-id migration converter.",
+      "sites": {
+        "src/ToolUp.Facts.Server/Server/FactStorageJson.fs": 1
+      }
     }
   ]
 }

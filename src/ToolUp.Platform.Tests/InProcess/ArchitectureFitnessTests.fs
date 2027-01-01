@@ -1781,6 +1781,83 @@ let private retiredSwitchTests =
         }
     ]
 
+// ─── Typed RequestItems unit + fitness tests ──────────────────────────
+
+let private requestItemsTests =
+    testList "Typed RequestItemKey and RequestItems fitness" [
+        test "set, tryGet, and remove round-trip typed values using the exact underlying string key" {
+            let ctx = Microsoft.AspNetCore.Http.DefaultHttpContext()
+            let key = ToolUp.Platform.RequestItems.create<string> "ToolUp.Test.RoundTrip"
+
+            Expect.isNone (ToolUp.Platform.RequestItems.tryGet ctx key) "absent before set"
+
+            ToolUp.Platform.RequestItems.set ctx key "hello"
+            Expect.equal (ToolUp.Platform.RequestItems.tryGet ctx key) (Some "hello") "reads back typed value"
+            Expect.equal (ctx.Items["ToolUp.Test.RoundTrip"]) (box "hello") "preserves underlying string key"
+
+            ToolUp.Platform.RequestItems.remove ctx key
+            Expect.isNone (ToolUp.Platform.RequestItems.tryGet ctx key) "absent after remove"
+        }
+
+        test "tryGet returns None instead of throwing InvalidCastException when a foreign caller stamps a wrong type" {
+            let ctx = Microsoft.AspNetCore.Http.DefaultHttpContext()
+            let key = ToolUp.Platform.RequestItems.create<Guid> "ToolUp.Test.WrongType"
+
+            ctx.Items["ToolUp.Test.WrongType"] <- box "not-a-guid"
+            Expect.isNone (ToolUp.Platform.RequestItems.tryGet ctx key) "wrong runtime type returns None"
+        }
+
+        test "createUnique keys are distinct and never collide with each other" {
+            let ctx = Microsoft.AspNetCore.Http.DefaultHttpContext()
+            let k1 = ToolUp.Platform.RequestItems.createUnique<int> ()
+            let k2 = ToolUp.Platform.RequestItems.createUnique<int> ()
+
+            ToolUp.Platform.RequestItems.set ctx k1 11
+            ToolUp.Platform.RequestItems.set ctx k2 22
+
+            Expect.equal (ToolUp.Platform.RequestItems.tryGet ctx k1) (Some 11) "k1 isolated"
+            Expect.equal (ToolUp.Platform.RequestItems.tryGet ctx k2) (Some 22) "k2 isolated"
+        }
+
+        test "live tree has zero raw HttpContext.Items accesses outside RequestItems.fs" {
+            let root = repoRoot ()
+
+            let sources =
+                requestItemsFiles ()
+                |> List.map (fun rel -> rel, File.ReadAllText(Path.Combine(root, rel)))
+
+            let findings = requestItemsFindings sources
+
+            Expect.isEmpty findings (sprintf "raw HttpContext.Items accesses found:\n%s" (String.concat "\n" findings))
+        }
+
+        test "planted raw HttpContext.Items violations are caught" {
+            let planted =
+                String.concat "\n" [
+                    "module Planted"
+                    "let write (ctx: HttpContext) = ctx.Items[\"ToolUp.Foo\"] <- box 1"
+                    "let read (ctx: HttpContext) = ctx.Items.TryGetValue \"ToolUp.Foo\""
+                    "let add (ctx: HttpContext) = ctx.Items.Add(\"ToolUp.Bar\", box 2)"
+                    "let dotIdx (ctx: HttpContext) = ctx.Items.[\"ToolUp.Baz\"] <- box 3"
+                    "// ctx.Items[\"ToolUp.Commented\"] <- box 4"
+                ]
+
+            Expect.equal
+                (requestItemsFindings [ "src/ToolUp.Platform.Server/Server/Planted.fs", planted ])
+                [
+                    for line in [ 2; 3; 4; 5 ] ->
+                        sprintf
+                            "src/ToolUp.Platform.Server/Server/Planted.fs:%d — raw HttpContext.Items access; use a typed RequestItemKey<'T> with RequestItems.set / tryGet / remove instead."
+                            line
+                ]
+                "every raw Items write/read/add/dot-index is flagged and commented lines are ignored"
+
+            Expect.isEmpty
+                (requestItemsFindings [ "src/ToolUp.Platform.Server/Server/RequestItems.fs", planted ])
+                "RequestItems.fs itself is exempt"
+        }
+    ]
+
 [<Tests>]
 let tests =
     testList "Phase 174 — architecture-fitness gate" [
@@ -1795,4 +1872,5 @@ let tests =
         phase972Tests
         viewSourceTests
         retiredSwitchTests
+        requestItemsTests
     ]

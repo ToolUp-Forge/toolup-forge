@@ -568,6 +568,7 @@ let rows (b: Bodies) : GateLeg<Lane> list = [
         "src/ToolUp.Platform.Build.Tests/ToolUp.Platform.Build.Tests.fsproj"
         ([ Input.Tree; Input.Git ] @ env [ "TOOLUP_APPROVE"; "TOOLUP_APPROVE_API" ])
     |> prose
+    |> preflight
     pack "Remoting.Analyzers" "src/ToolUp.Remoting.Analyzers.Tests/ToolUp.Remoting.Analyzers.Tests.fsproj" [
         Input.Tree
     ]
