@@ -22,6 +22,7 @@ open ToolUp.Platform.Infra
 open ToolUp.Platform.Jobs
 open ToolUp.Platform.Audit
 open ToolUp.Platform.Compose
+open ToolUp.Platform.Testing
 
 // ─── Phase 510 — KB document versioning + incremental re-index ───────
 //
@@ -54,14 +55,6 @@ open ToolUp.Platform.Compose
 // The GP 11 arm is asserted explicitly: a deployment that never composes
 // `withDocumentVersioning` behaves exactly as it did before — two
 // documents, no supersede, no sidecar, no deletion fan-out.
-
-let private noopLogger =
-    { new ILogger with
-        member _.Debug _ = ()
-        member _.Info _ = ()
-        member _.Warn _ = ()
-        member _.Error(_, _) = ()
-    }
 
 let private noopNotifications =
     { new INotificationChannel with
@@ -127,7 +120,7 @@ let internal mkDeps
         OcrProvider = ToolUp.RAG.NoOpDocUnderstanding.createOcrProvider ()
         TableExtractor = ToolUp.RAG.NoOpDocUnderstanding.createTableExtractor ()
         Notifications = noopNotifications
-        Logger = noopLogger
+        Logger = Logger.silent
         Scope = {
             ScopeId = container
             Container = container
@@ -625,7 +618,7 @@ let ingestionStatusTruth =
 
             let deps = mkDeps storage queue None true container
 
-            let observer = makeIngestionStatusObserver storage None noopLogger
+            let observer = makeIngestionStatusObserver storage None Logger.silent
 
             let! first = uploadDocument deps (csvOf 300 "0299") "data.csv"
             let! firstJobs = awaitJobs queue
@@ -667,7 +660,7 @@ let ingestionStatusTruth =
 
             let deps = mkDeps storage queue None false container
 
-            let observer = makeIngestionStatusObserver storage None noopLogger
+            let observer = makeIngestionStatusObserver storage None Logger.silent
 
             let! doc = uploadDocument deps (csvOf 300 "0299") "data.csv"
             let! jobs = awaitJobs queue
@@ -696,7 +689,7 @@ let ingestionStatusTruth =
 
             let deps = mkDeps storage queue None true container
 
-            let observer = makeIngestionStatusObserver storage None noopLogger
+            let observer = makeIngestionStatusObserver storage None Logger.silent
 
             // Attempt one is enqueued and never indexed — its chunks are
             // still in flight (a scheduled retry, a slow drainer) when the
