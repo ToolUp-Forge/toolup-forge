@@ -24,8 +24,9 @@ open KnowledgeBase.ServerApiDeps
 // is then narrowed to the collections the caller's audience admits: a
 // declared file's chunks reach a caller its collection admits, the users'
 // own documents reach a caller the upload collection admits, and nothing
-// else in the deployment-wide container reaches anyone. A deployment that
-// declares no collection retrieves exactly as before.
+// else in the deployment-wide container reaches anyone, the bytes an earlier
+// start ingested for a file since replaced or dropped included. A deployment
+// that declares no collection retrieves exactly as before.
 
 /// One file a collection declares, as the composition names it.
 type KnowledgeCollectionFile = {
@@ -247,6 +248,14 @@ module KnowledgeCollection =
         "sha256:"
         + Convert.ToHexString(Security.Cryptography.SHA256.HashData bytes).ToLowerInvariant()
 
+    let private hashMismatch (collectionId: string) (file: KnowledgeCollectionFile) (actual: string) =
+        sprintf
+            "knowledge collection '%s': %s hashes to %s, and the collection declares %s"
+            collectionId
+            file.Source
+            actual
+            file.ContentHash
+
     /// Verify `collections` against the files under `baseDirectory`, raising
     /// `KnowledgeCollectionRefusedException` with every refusal when a
     /// declaration is malformed or a declared file is absent or does not hash
@@ -276,14 +285,7 @@ module KnowledgeCollection =
                                     let actual = hashOf (File.ReadAllBytes path)
 
                                     if actual <> file.ContentHash then
-                                        Error(
-                                            sprintf
-                                                "knowledge collection '%s': %s hashes to %s, and the collection declares %s"
-                                                c.Id
-                                                file.Source
-                                                actual
-                                                file.ContentHash
-                                        )
+                                        Error(hashMismatch c.Id file actual)
                                     else
                                         Ok {
                                             CollectionId = c.Id
@@ -305,24 +307,30 @@ module KnowledgeCollection =
                     | Error _ -> None)
             | refusals -> raise (KnowledgeCollectionRefusedException refusals)
 
-    let private live (doc: KnowledgeDocument) =
+    /// Whether `doc` holds content: neither its ingestion nor its upload was
+    /// refused.
+    let internal live (doc: KnowledgeDocument) : bool =
         match doc.Status with
         | Failed _
         | UploadRejected _ -> false
         | _ -> true
 
-    let private tag (deps: KnowledgeApiDeps) (doc: KnowledgeDocument) (tagName: string) = async {
+    let private tag (deps: KnowledgeApiDeps) (doc: KnowledgeDocument) (tagNames: string list) = async {
         match!
             KnowledgeBase.ServerApiDocuments.setDocumentTags deps {
                 DocId = doc.Id
-                Tags = doc.Tags @ [ tagName ]
+                Tags = doc.Tags @ tagNames
             }
         with
         | Ok _ -> ()
         | Error reason ->
             raise (
                 KnowledgeCollectionRefusedException [
-                    sprintf "knowledge collection document %s could not be tagged %s: %s" doc.FileName tagName reason
+                    sprintf
+                        "knowledge collection document %s could not be tagged %s: %s"
+                        doc.FileName
+                        (String.concat ", " tagNames)
+                        reason
                 ]
             )
     }
@@ -330,7 +338,10 @@ module KnowledgeCollection =
     /// Ingest each verified file into the scope `deps` names, under its
     /// collection's tag. Idempotent on the content hash: a file whose bytes
     /// are already a document there is tagged if it must be and ingested no
-    /// second time, so a restart ingests nothing twice. Identity is the
+    /// second time, so a restart ingests nothing twice. Bytes several
+    /// collections declare are one document, given every tag at once: a tag
+    /// at a time would be an ingestion job each over the same chunks, and the
+    /// last to land would decide which tags they carry. Identity is the
     /// content hash alone, so the path is deduplicated and never versioned by
     /// its file name. The bytes are re-read and re-hashed, and a file that no
     /// longer matches its declaration, or that the deployment's upload policy
@@ -347,7 +358,15 @@ module KnowledgeCollection =
             }
             |> KnowledgeApiDeps.inheritCatalogStore deps
 
+        let declaredTags =
+            files
+            |> List.groupBy _.File.ContentHash
+            |> List.map (fun (hash, declaring) -> hash, declaring |> List.map (fun f -> tagOf f.CollectionId))
+            |> Map.ofList
+
         let outcomes = ResizeArray()
+        // Each document and tag given here ahead of the file that declares it.
+        let given = Collections.Generic.HashSet<string * string>()
 
         for verified in files do
             let tagName = tagOf verified.CollectionId
@@ -356,16 +375,7 @@ module KnowledgeCollection =
             let actual = hashOf bytes
 
             if actual <> verified.File.ContentHash then
-                raise (
-                    KnowledgeCollectionRefusedException [
-                        sprintf
-                            "knowledge collection '%s': %s hashes to %s, and the collection declares %s"
-                            verified.CollectionId
-                            source
-                            actual
-                            verified.File.ContentHash
-                    ]
-                )
+                raise (KnowledgeCollectionRefusedException [ hashMismatch verified.CollectionId verified.File actual ])
 
             let hex = actual.Substring("sha256:".Length)
 
@@ -384,16 +394,24 @@ module KnowledgeCollection =
                         ]
                     )
 
+            let tagNames = declaredTags[verified.File.ContentHash]
+
+            let giveAhead (docId: string) (tags: string list) =
+                for other in tags |> List.except [ tagName ] do
+                    given.Add(docId, other) |> ignore
+
             match existing with
+            | Some doc when given.Remove(doc.Id, tagName) -> outcomes.Add(Tagged(verified.CollectionId, source, doc.Id))
             | Some doc when List.contains tagName doc.Tags ->
                 outcomes.Add(AlreadyIngested(verified.CollectionId, source, doc.Id))
             | Some doc ->
-                do! tag deps doc tagName
+                do! tag deps doc tagNames
+                giveAhead doc.Id (List.except doc.Tags tagNames)
                 outcomes.Add(Tagged(verified.CollectionId, source, doc.Id))
             | None ->
                 let! doc =
                     KnowledgeBase.ServerApiDocuments.uploadTaggedDocumentCore
-                        [ tagName ]
+                        tagNames
                         false
                         deps
                         bytes
@@ -412,25 +430,28 @@ module KnowledgeCollection =
                     )
                 | _ ->
                     // Tagged at upload, so its one extraction stamps the
-                    // tag. Only a document the upload deduplicated onto (one
+                    // tags. Only a document the upload deduplicated onto (one
                     // another start uploaded meanwhile) can come back without
-                    // it.
-                    if not (List.contains tagName doc.Tags) then
-                        do! tag deps doc tagName
+                    // one.
+                    if tagNames |> List.exists (fun t -> not (List.contains t doc.Tags)) then
+                        do! tag deps doc tagNames
 
+                    giveAhead doc.Id tagNames
                     outcomes.Add(Ingested(verified.CollectionId, source, doc.Id))
 
         return List.ofSeq outcomes
     }
 
-    /// The retrieval admission over `collections`. With none declared every
-    /// match is admitted. Otherwise a fact is admitted (its disclosure policy
-    /// governs it), a platform-scope match is admitted (the platform knowledge
-    /// base is the operator's, outside the composition), a deployment-scope
-    /// match is admitted when it carries the tag of a files collection the
-    /// caller's audience admits, and a team or user match (the users' own
-    /// documents) when an upload collection admits the caller.
-    let admission (collections: KnowledgeCollection list) : IRetrievalAdmission =
+    /// Whether `m` carries the tag of the files collection `collectionId`.
+    let internal carriesTagOf (collectionId: string) (m: VectorMatch) : bool =
+        m.Metadata.TryFind(KnowledgeTags.metadataKey (tagOf collectionId)) = Some KnowledgeTags.MetadataValue
+
+    /// `admission`, with `holds` deciding whether the files collection of that
+    /// id holds a deployment-scope match.
+    let internal admissionBy
+        (holds: string -> VectorMatch -> bool)
+        (collections: KnowledgeCollection list)
+        : IRetrievalAdmission =
         { new IRetrievalAdmission with
             member _.Admit context matches =
                 async.Return(
@@ -439,11 +460,7 @@ module KnowledgeCollection =
                     else
                         let admitted = collections |> List.filter (fun c -> admits context c.Audience)
 
-                        let fileKeys =
-                            admitted
-                            |> List.filter hasFiles
-                            |> List.map (fun c -> KnowledgeTags.metadataKey (tagOf c.Id))
-
+                        let files = admitted |> List.filter hasFiles
                         let uploads = admitted |> List.exists hasUploads
 
                         matches
@@ -455,14 +472,23 @@ module KnowledgeCollection =
                             isFact
                             || match m.Scope with
                                | Platform -> true
-                               | Deployment ->
-                                   fileKeys
-                                   |> List.exists (fun key ->
-                                       m.Metadata.TryFind key = Some KnowledgeTags.MetadataValue)
+                               | Deployment -> files |> List.exists (fun c -> holds c.Id m)
                                | Team _
                                | User _ -> uploads)
                 )
         }
+
+    /// The retrieval admission over `collections`. With none declared every
+    /// match is admitted. Otherwise a fact is admitted (its disclosure policy
+    /// governs it), a platform-scope match is admitted (the platform knowledge
+    /// base is the operator's, outside the composition), a deployment-scope
+    /// match is admitted when it carries the tag of a files collection the
+    /// caller's audience admits, and a team or user match (the users' own
+    /// documents) when an upload collection admits the caller. It has only the
+    /// tag to read, which a file the collection used to declare carries too;
+    /// the admission `AICompose.withCollections` registers admits only the
+    /// documents of the files declared now.
+    let admission (collections: KnowledgeCollection list) : IRetrievalAdmission = admissionBy carriesTagOf collections
 
     /// Whether the caller may read the users' own documents through the
     /// knowledge base's assistant tools: always when no collection is
@@ -471,18 +497,55 @@ module KnowledgeCollection =
         List.isEmpty collections
         || collections |> List.exists (fun c -> admits context c.Audience && hasUploads c)
 
-/// Ingests the declared files at start, into the scope `deps` names. A
-/// refusal fails the start.
-type internal KnowledgeCollectionIngestion(set: KnowledgeCollectionSet, deps: Lazy<KnowledgeApiDeps>) =
+/// The documents each files collection holds: the ones this process's start
+/// found or ingested for the files the composition declares.
+///
+/// A document ingested for an earlier declaration keeps its record, its bytes
+/// and its tagged chunks, so a citation of it still resolves as superseded.
+/// What a collection serves is read from this start's own declaration and
+/// never written to the shared store, so an ingestion job finishing late
+/// cannot bring replaced bytes back, and two releases over one store, as
+/// during a rolling deployment, each serve what they declare.
+type internal HeldDocuments() =
+    [<VolatileField>]
+    let mutable held: Set<string * string> option = None
+
+    /// Replace what is held with the documents `outcomes` name.
+    member _.Hold(outcomes: CollectionIngestOutcome list) : unit =
+        held <-
+            outcomes
+            |> List.map (function
+                | Ingested(collectionId, _, documentId)
+                | Tagged(collectionId, _, documentId)
+                | AlreadyIngested(collectionId, _, documentId) -> collectionId, documentId)
+            |> Set.ofList
+            |> Some
+
+    /// Whether `collectionId` holds the document `m` is a chunk of. Until a
+    /// start has begun no document is known, and the chunk's tag decides.
+    member _.Holds (collectionId: string) (m: VectorMatch) : bool =
+        match held with
+        | None -> KnowledgeCollection.carriesTagOf collectionId m
+        | Some documents ->
+            ChunkId.tryParse m.ChunkId
+            |> Option.exists (fun chunk -> documents.Contains(collectionId, chunk.DocumentId))
+
+/// Ingests the declared files at start, into the scope `deps` names, and
+/// records in `held` the documents they are. A refusal fails the start, and
+/// no declared file is served until every one is ingested.
+type internal KnowledgeCollectionIngestion
+    (set: KnowledgeCollectionSet, deps: Lazy<KnowledgeApiDeps>, held: HeldDocuments) =
     interface IHostedService with
         member _.StartAsync cancellationToken =
+            held.Hold []
+
             if set.Files.IsEmpty then
                 Task.CompletedTask
             else
                 Async.StartAsTask(
                     async {
-                        let! _ = KnowledgeCollection.ingest deps.Value set.Files
-                        return ()
+                        let! outcomes = KnowledgeCollection.ingest deps.Value set.Files
+                        held.Hold outcomes
                     },
                     cancellationToken = cancellationToken
                 )
@@ -491,8 +554,8 @@ type internal KnowledgeCollectionIngestion(set: KnowledgeCollectionSet, deps: La
         member _.StopAsync _ = Task.CompletedTask
 
 /// The registrations `AICompose.withCollections` adds: the set (replacing an
-/// earlier one in place), the retrieval admission and the start-time
-/// ingestion, each once.
+/// earlier one in place), the documents its collections hold, the retrieval
+/// admission and the start-time ingestion, each once.
 let internal register (set: KnowledgeCollectionSet) (s: IServiceCollection) : IServiceCollection =
     match
         s
@@ -503,8 +566,12 @@ let internal register (set: KnowledgeCollectionSet) (s: IServiceCollection) : IS
     | None ->
         s.AddSingleton<KnowledgeCollectionSet>(set) |> ignore
 
+        s.AddSingleton<HeldDocuments>() |> ignore
+
         s.AddSingleton<IRetrievalAdmission>(fun (sp: IServiceProvider) ->
-            KnowledgeCollection.admission (sp.GetRequiredService<KnowledgeCollectionSet>().Collections))
+            KnowledgeCollection.admissionBy
+                (sp.GetRequiredService<HeldDocuments>().Holds)
+                (sp.GetRequiredService<KnowledgeCollectionSet>().Collections))
         |> ignore
 
         s.AddSingleton<IHostedService>(fun (sp: IServiceProvider) ->
@@ -519,7 +586,12 @@ let internal register (set: KnowledgeCollectionSet) (s: IServiceCollection) : IS
                             PublishInventory = fun () -> async.Return()
                     }
 
-            new KnowledgeCollectionIngestion(sp.GetRequiredService<KnowledgeCollectionSet>(), deps) :> IHostedService)
+            new KnowledgeCollectionIngestion(
+                sp.GetRequiredService<KnowledgeCollectionSet>(),
+                deps,
+                sp.GetRequiredService<HeldDocuments>()
+            )
+            :> IHostedService)
         |> ignore
 
     s
