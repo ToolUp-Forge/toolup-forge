@@ -29,7 +29,9 @@ module ToolUp.Platform.Tests.InProcess.NarrativeViewCitationTests
 //   7. **A bucket of a coarser grain** is cited by a reference naming the
 //      periods it summed, one at a time (`ViewRegistry.bucketCitation`) or
 //      every point of a series from two view reads
-//      (`ViewRegistry.bucketCitations`), with the same references.
+//      (`ViewRegistry.bucketCitations`), with the same references. A range
+//      that cuts a bucket is refused by both, and by the gate, in the words
+//      the chart read refuses it in.
 //   8. **One pass of the gate reads each series once**: the store is read as
 //      often for a table of many references as for two, and every verdict,
 //      gate ask and audit row is the one each reference gets alone.
@@ -1746,8 +1748,8 @@ module private Weekly =
         s.Points
         |> List.find (fun p -> List.last p.SubjectPath = site && p.PeriodFrom = from)
 
-    /// What the mint answers for `site`'s week `week` (0-based) of `q`.
-    let mint (vw: ViewWorld) (q: FactSeriesQuery) (site: string) (week: int) : Result<string, string> =
+    /// What the mint answers for the bucket of `q` starting `from` at `subject`.
+    let mintAt (vw: ViewWorld) (q: FactSeriesQuery) (subject: string list) (from: DateTime) : Result<string, string> =
         ViewRegistry.bucketCitation
             vw.Views
             vw.World.Deps
@@ -1755,9 +1757,13 @@ module private Weekly =
             "reader"
             FactNarrativePublication
             q
-            [ "north"; site ]
-            (dayOf (7 * week))
+            subject
+            from
         |> Async.RunSynchronously
+
+    /// What the mint answers for `site`'s week `week` (0-based) of `q`.
+    let mint (vw: ViewWorld) (q: FactSeriesQuery) (site: string) (week: int) : Result<string, string> =
+        mintAt vw q [ "north"; site ] (dayOf (7 * week))
 
     let minted (vw: ViewWorld) (q: FactSeriesQuery) (site: string) (week: int) : string =
         match mint vw q site week with
@@ -1780,16 +1786,7 @@ module private Weekly =
         for point in cited.Points do
             Expect.equal
                 point.Reference
-                (ViewRegistry.bucketCitation
-                    vw.Views
-                    vw.World.Deps
-                    vw.World.Scope
-                    "reader"
-                    FactNarrativePublication
-                    q
-                    point.Point.SubjectPath
-                    point.Point.PeriodFrom
-                 |> Async.RunSynchronously)
+                (mintAt vw q point.Point.SubjectPath point.Point.PeriodFrom)
                 (sprintf "%s from %O" point.Point.Subject point.Point.PeriodFrom)
 
     /// `answer`, and how many times it asked the disclosure gate: once for
@@ -1798,6 +1795,66 @@ module private Weekly =
         let before = vw.World.Gate.Surfaces.Length
         let answered = answer ()
         answered, vw.World.Gate.Surfaces.Length - before
+
+    /// `vw` with a disclosure gate that also withholds, under `staff-only`,
+    /// each fact `hides` says of the principal asking, the facts asked about
+    /// together and the fact.
+    let hiding (hides: string -> string list -> string -> bool) (vw: ViewWorld) : ViewWorld =
+        let overlay principal (asked: string list) verdicts =
+            verdicts
+            |> Map.map (fun id verdict ->
+                if hides principal asked id then
+                    FactNotDisclosable "staff-only"
+                else
+                    verdict)
+
+        let rows = vw.World.Gate :> IHeldFactRowDisclosureGate
+
+        let gate =
+            { new IHeldFactDisclosureGate with
+                member _.CheckHeld(scope, principal, surface, ids, held) = async {
+                    let! verdicts = vw.World.Deps.Gate.CheckHeld(scope, principal, surface, ids, held)
+                    return overlay principal ids verdicts
+                }
+              interface IHeldFactRowDisclosureGate with
+                  member _.CheckHeldRows(scope, principal, surface, ids, held) = async {
+                      let! verdicts = rows.CheckHeldRows(scope, principal, surface, ids, held)
+                      return overlay principal ids verdicts
+                  }
+            }
+
+        {
+            vw with
+                World = {
+                    vw.World with
+                        Deps = { vw.World.Deps with Gate = gate }
+                }
+        }
+
+    /// `hiding` the fact `hidden` from every read that does not also hold the
+    /// fact `last`: with `last` on a range's last day, the read of the whole
+    /// range shows `hidden` and the read of the days of a bucket before it does
+    /// not, as when a disclosure is withdrawn between the two.
+    let withdrawing (hidden: string) (last: string) (vw: ViewWorld) : ViewWorld =
+        hiding (fun _ asked id -> id = hidden && not (List.contains last asked)) vw
+
+    /// The view-input read through `deps` in `vw`'s scope, its reads of days
+    /// held to `ceiling`. The weeks are not: they stand for the buckets of a
+    /// store that sums them itself, which hold less than their days do.
+    let daysWithin (ceiling: int) (vw: ViewWorld) (deps: FactBrowseHandler.FactBrowseDeps) : FactViewInputs =
+        let within ceiling =
+            FactBrowseHandler.viewInputsWithin ceiling deps vw.World.Scope "reader"
+
+        let days, weeks = within ceiling, within FactBrowseHandler.MaxViewInputCells
+
+        let by (read: FactViewTableRead) =
+            if read.Grain = FactPeriodGrain.Native then days else weeks
+
+        {
+            days with
+                Read = fun read -> (by read).Read read
+                ReadTogether = fun read leading -> (by read).ReadTogether read leading
+        }
 
     /// The fact each access row the gate has written names, in order.
     let accesses (vw: ViewWorld) : string list =
@@ -1816,7 +1873,7 @@ module private Weekly =
     /// The id of `site`'s `metric` fact on day `i`, read at the table's grain.
     let factOf (vw: ViewWorld) (metric: string) (site: string) (i: int) : string =
         let table = {
-            query "unit_value" metric None with
+            (query "unit_value" metric None |> over i (i + 1)) with
                 View = None
         }
 
@@ -2151,22 +2208,23 @@ let private columnTests =
         }
 
         test "a withheld bucket and one with no number are refused in their places, and the good one is cited" {
-            // The range opens on the first week's Wednesday, and the reader may
-            // not see its Monday: the series holds nothing withheld, and the
-            // week the reference would name does.
-            let vw = Weekly.worldOver [ "s1"; "s2" ] 3 [ "s1", 9 ]
-            vw.World.Gate.Deny [ Weekly.factOf vw "revenue" "s1" 0 ]
+            // The reader may see the first week's Monday when the series is read
+            // and no longer when its week's days are: a day withheld from the
+            // series withholds every point of it.
+            let vw =
+                let vw = Weekly.worldOver [ "s1"; "s2" ] 3 [ "s1", 16 ]
+                Weekly.withdrawing (Weekly.factOf vw "revenue" "s1" 0) (Weekly.factOf vw "revenue" "s1" 20) vw
 
             let q = {
-                (Weekly.query "unit_value" "revenue" Weekly.weeks |> Weekly.over 2 21) with
+                (Weekly.query "unit_value" "revenue" Weekly.weeks |> Weekly.over 0 21) with
                     SubjectPrefix = [ "north"; "s1" ]
             }
 
             let cited, reads = Weekly.counted vw (fun () -> Weekly.cited vw q)
 
             match cited.Points |> List.map _.Reference with
-            | [ Error withheld; Error numberless; Ok _ ] ->
-                Expect.stringContains withheld "withheld under 'trade-figures'" "the withheld day's policy"
+            | [ Error withheld; Ok _; Error numberless ] ->
+                Expect.stringContains withheld "withheld under 'staff-only'" "the withheld day's policy"
                 Expect.stringContains numberless "holds no number" "the week with a day not loaded"
             | other -> failtestf "two reasons and one reference, got %A" other
 
@@ -2186,31 +2244,20 @@ let private columnTests =
             Weekly.agreesWithEach vw q cited
         }
 
-        test "a range that starts and ends inside a week names each week's periods whole" {
+        test "a range that starts and ends inside a week is refused once, for the column, and nothing is read" {
             let vw = Weekly.worldOver [ "s1"; "s2" ] 3 []
             let q = Weekly.query "unit_value" "revenue" Weekly.weeks |> Weekly.over 2 17
-            let cited, reads = Weekly.counted vw (fun () -> Weekly.cited vw q)
+            let answer, reads = Weekly.counted vw (fun () -> Weekly.column vw q)
 
-            Expect.hasLength cited.Points 6 "three weeks of two sites"
-            Expect.equal reads 2 "from two reads"
-            Weekly.agreesWithEach vw q cited
+            match answer with
+            | Ok cited -> failtestf "a range cutting two weeks was cited at %d points" cited.Points.Length
+            | Error reason ->
+                Expect.stringContains reason "ask for 2026-10-05T00:00:00.0000000Z..2026-10-26" "the whole weeks"
 
-            let referenceOf (site: string) (week: int) =
-                cited.Points
-                |> List.find (fun p ->
-                    List.last p.Point.SubjectPath = site
-                    && p.Point.PeriodFrom = Weekly.dayOf (7 * week))
-                |> _.Reference
+                for week in 0..2 do
+                    Expect.equal (Weekly.mint vw q "s1" week) (Error reason) "as the one-bucket mint refuses each week"
 
-            Expect.equal
-                (referenceOf "s2" 0)
-                (Ok
-                    "view:unit_value@1.0.0/revenue//2026-10-07/2026-10-22/north%3Es2/2026-10-05/2026-10-12/@isoWeek/2026-10-05..2026-10-06,2026-10-06..2026-10-07,2026-10-07..2026-10-08,2026-10-09..2026-10-10,2026-10-10..2026-10-11,2026-10-11..2026-10-12")
-                "from the first week's Monday, before the range, without the day that wrote nothing"
-
-            Expect.isTrue
-                (referenceOf "s1" 2 |> Result.exists _.EndsWith(",2026-10-25..2026-10-26"))
-                "to the last week's Sunday, after it"
+            Expect.equal reads 0 "before a read"
         }
 
         test "a view that combines rows names every period of the week, as the one-bucket mint does" {
@@ -2268,6 +2315,7 @@ let private columnTests =
 
             let q = {
                 Weekly.query "unit_value" "revenue" (Some FactPeriodGrain.CalendarMonth) with
+                    PeriodFrom = DateTime(2026, 10, 1, 0, 0, 0, DateTimeKind.Utc)
                     PeriodTo = DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc)
             }
 
@@ -2308,20 +2356,16 @@ let private columnTests =
 
         test "a second read over the ceiling is refused once, and never made a bucket at a time" {
             let vw = Weekly.worldOver [ "s1"; "s2" ] 3 []
-            let q = Weekly.query "unit_value" "revenue" Weekly.weeks |> Weekly.over 2 17
+            let q = Weekly.query "unit_value" "revenue" Weekly.weeks |> Weekly.over 0 21
 
             let deps = {
                 vw.World.Deps with
                     Gate = FactBrowseHandler.atSurface FactNarrativePublication vw.World.Deps.Gate
             }
 
-            // The series sums 29 days; the weeks they fall in hold 41.
+            // The three weeks hold 41 days.
             let within ceiling =
-                ViewRegistry.bucketCitationsWith
-                    vw.Views
-                    (FactBrowseHandler.viewInputsWithin ceiling deps vw.World.Scope "reader")
-                    (vw.World.Deps.Clock())
-                    q
+                ViewRegistry.bucketCitationsWith vw.Views (Weekly.daysWithin ceiling vw deps) (vw.World.Deps.Clock()) q
                 |> Async.RunSynchronously
 
             match Weekly.counted vw (fun () -> within 40) with
@@ -2614,9 +2658,9 @@ let private onePassTests =
                     @ read [ "north"; "s2" ] 0 "unit_value" "revenue" None
                     @ read [ "north"; "s2" ] 0 "conversion" "per_visit" Weekly.weeks
                     @ read [ "north"; "s2" ] 0 "placed" "place" None
-                    // It opens on a Wednesday, so the Monday withheld below is read
-                    // for the first week alone.
-                    @ read [ "north"; "s1" ] 2 "unit_value" "revenue" Weekly.weeks
+                    // It opens on the second week, so the Monday withheld below is
+                    // not read, as it is for the same site's weeks above.
+                    @ read [ "north"; "s1" ] 7 "unit_value" "revenue" Weekly.weeks
                     @ figures "unit_value" "revenue" None
                     // A window reads other rows, so every row of the read stands
                     // behind a point.
@@ -2712,11 +2756,11 @@ let private onePassTests =
         test "two readers share nothing: a period one may not see is withheld from that reader alone" {
             let vw = Weekly.worldOver [ "s1"; "s2" ] 2 []
 
-            // The series of every site opens on the first week's Wednesday, and
-            // the hidden day is its Monday.
+            // The series of every site opens on the second week, and the hidden
+            // day is the first week's Monday.
             let references =
                 [
-                    Weekly.query "unit_value" "revenue" Weekly.weeks |> Weekly.over 2 14
+                    Weekly.query "unit_value" "revenue" Weekly.weeks |> Weekly.over 7 14
                     for grain in [ Weekly.weeks; None ] do
                         {
                             Weekly.query "unit_value" "revenue" grain with
@@ -2726,38 +2770,9 @@ let private onePassTests =
                 |> List.collect (OnePass.cited vw)
                 |> List.map snd
 
-            Expect.hasLength references 20 "four weeks, and one site's two weeks and fourteen days"
+            Expect.hasLength references 18 "a week of each site, and one site's two weeks and fourteen days"
             let hidden = Weekly.factOf vw "revenue" "s1" 0
-            let inner = vw.World.Gate :> IHeldFactRowDisclosureGate
-
-            let forGuest principal verdicts =
-                verdicts
-                |> Map.map (fun id verdict ->
-                    if principal = "guest" && id = hidden then
-                        FactNotDisclosable "staff-only"
-                    else
-                        verdict)
-
-            let gate =
-                { new IHeldFactDisclosureGate with
-                    member _.CheckHeld(scope, principal, surface, ids, held) = async {
-                        let! verdicts = vw.World.Deps.Gate.CheckHeld(scope, principal, surface, ids, held)
-                        return forGuest principal verdicts
-                    }
-                  interface IHeldFactRowDisclosureGate with
-                      member _.CheckHeldRows(scope, principal, surface, ids, held) = async {
-                          let! verdicts = inner.CheckHeldRows(scope, principal, surface, ids, held)
-                          return forGuest principal verdicts
-                      }
-                }
-
-            let vw = {
-                vw with
-                    World = {
-                        vw.World with
-                            Deps = { vw.World.Deps with Gate = gate }
-                    }
-            }
+            let vw = Weekly.hiding (fun principal _ id -> principal = "guest" && id = hidden) vw
 
             let readers = [ "staff"; "guest"; "staff" ]
 
@@ -2777,8 +2792,8 @@ let private onePassTests =
 
             Expect.equal
                 withheld
-                [| 0; 17; 0 |]
-                "the guest's week that sums the hidden day, and the site's series that read it"
+                [| 0; 16; 0 |]
+                "the guest's weeks and days of the site's series that read the hidden day"
 
             let apart =
                 readers
@@ -2790,17 +2805,16 @@ let private onePassTests =
         test "days that together pass the read ceiling are read a week at a time, and no answer changes" {
             let vw = Weekly.worldOver [ "s1"; "s2" ] 3 []
 
-            // The series sums 29 days; the weeks they fall in hold 41, and one
-            // week 14 at most.
+            // The three weeks hold 41 days, and one week 14 at most.
             let references =
                 Weekly.query "unit_value" "revenue" Weekly.weeks
-                |> Weekly.over 2 17
+                |> Weekly.over 0 21
                 |> OnePass.cited vw
                 |> List.map (snd >> OnePass.idOf)
 
             Expect.hasLength references 6 "three weeks of two sites"
 
-            let within ceiling (passes: string list list) =
+            let within inputsOf (passes: string list list) =
                 let store = OnePass.ReadStore vw.World.Deps.Store
 
                 let deps = {
@@ -2809,7 +2823,7 @@ let private onePassTests =
                         Gate = FactBrowseHandler.atSurface FactNarrativePublication vw.World.Deps.Gate
                 }
 
-                let inputs = FactBrowseHandler.viewInputsWithin ceiling deps vw.World.Scope "reader"
+                let inputs = inputsOf deps
 
                 let answers =
                     passes
@@ -2819,24 +2833,53 @@ let private onePassTests =
 
                 answers, store.Reads
 
-            let one = snd (within 1000 [ references[..0] ]) / 2
+            let days ceiling = Weekly.daysWithin ceiling vw
 
-            for ceiling, reads, answer in
+            let all ceiling deps =
+                FactBrowseHandler.viewInputsWithin ceiling deps vw.World.Scope "reader"
+
+            let one = snd (within (days 1000) [ references[..0] ]) / 2
+
+            for inputsOf, reads, holds, answer in
                 [
-                    41, 2, "the days of the three weeks fit the ceiling, and are one read"
-                    40, 5, "they do not: the series, the read refused, and the three weeks"
-                    28, 1, "nor does the series: each reference is refused as it is alone"
+                    days 41, 2, true, "the days of the three weeks fit the ceiling, and are one read"
+                    days 40, 5, true, "they do not: the series, the read refused, and the three weeks"
+                    all 40, 1, false, "nor does the series: each reference is refused as it is alone"
                 ] do
-                let together, read = within ceiling [ references ]
-                Expect.equal together (within ceiling (references |> List.map List.singleton) |> fst) answer
+                let together, read = within inputsOf [ references ]
+                Expect.equal together (within inputsOf (references |> List.map List.singleton) |> fst) answer
                 Expect.equal read (reads * one) answer
 
                 for check in together do
                     match check with
-                    | ViewCitationHolds _ when ceiling > 28 -> ()
-                    | ViewCitationRefused(ViewCitationRefusal.ReadRefused(_, reason)) when ceiling = 28 ->
-                        Expect.stringContains reason "would hold 29 cells" "in its own read's words"
-                    | other -> failtestf "at a ceiling of %d: %A" ceiling other
+                    | ViewCitationHolds _ when holds -> ()
+                    | ViewCitationRefused(ViewCitationRefusal.ReadRefused(_, reason)) when not holds ->
+                        Expect.stringContains reason "would hold 41 cells" "in its own read's words"
+                    | other -> failtestf "%s: %A" answer other
+        }
+
+        test "a day withheld between a pass's two reads withholds its own week and no other" {
+            let open' = Weekly.worldOver [ "s1"; "s2" ] 3 []
+            let q = Weekly.query "unit_value" "revenue" Weekly.weeks |> Weekly.over 0 21
+            let references = OnePass.cited open' q |> List.map snd
+
+            let vw =
+                open'
+                |> Weekly.withdrawing (Weekly.factOf open' "revenue" "s1" 0) (Weekly.factOf open' "revenue" "s1" 20)
+
+            let checks, _, _ =
+                OnePass.agreed vw "re-read" (OnePass.rechecked vw "reader" references)
+
+            Expect.equal
+                (List.zip references checks
+                 |> List.filter (snd >> _.IsViewCitationWithheld)
+                 |> List.map fst)
+                [ Weekly.minted open' q "s1" 0 ]
+                "the week that sums the day"
+
+            for reference, check in List.zip references checks do
+                if not check.IsViewCitationWithheld then
+                    OnePass.holds reference check |> ignore
         }
 
         test "days that together pass the result cap ground each week, which is inside it" {
@@ -2862,11 +2905,225 @@ let private onePassTests =
         }
     ]
 
+// ─── A range that cuts a bucket ─────────────────────────────────────
+//
+// A bucket its range cuts would sum the periods in range alone, and its
+// reference would name them all. The oracle is the chart read of the same
+// request, which serves no part of a bucket.
+
+let private cutRangeTests =
+    let day month day =
+        DateTime(2026, month, day, 0, 0, 0, DateTimeKind.Utc)
+
+    let over grain (from, until) = {
+        Weekly.query "unit_value" "revenue" (Some grain) with
+            PeriodFrom = from
+            PeriodTo = until
+    }
+
+    /// Each range that cuts a bucket, the range of whole buckets round it, and
+    /// where those start.
+    let cuts =
+        let weeks = Weekly.dayOf 0, Weekly.dayOf 14
+        let months = day 10 1, day 12 1
+
+        [
+            "starting inside a week", FactPeriodGrain.IsoWeek, (Weekly.dayOf 2, snd weeks), weeks
+            "ending inside a week", FactPeriodGrain.IsoWeek, (fst weeks, Weekly.dayOf 12), weeks
+            "starting inside a month", FactPeriodGrain.CalendarMonth, (day 10 12, snd months), months
+            "ending inside a month", FactPeriodGrain.CalendarMonth, (fst months, day 11 30), months
+        ]
+        |> List.map (fun (name, grain, cut, whole) ->
+            let starts = [
+                fst whole
+                (if grain = FactPeriodGrain.IsoWeek then
+                     Weekly.dayOf 7
+                 else
+                     day 11 1)
+            ]
+
+            name, over grain cut, over grain whole, starts)
+
+    let world () = Weekly.worldOver [ "s1"; "s2" ] 9 []
+
+    /// What the chart read of `q` refuses it with.
+    let chartRefusal (vw: ViewWorld) (q: FactSeriesQuery) : string =
+        match
+            FactBrowseHandler.querySeries vw.World.Deps vw.World.Scope "reader" q
+            |> Async.RunSynchronously
+        with
+        | Error reason -> reason
+        | Ok _ -> failtest "the chart read serves no part of a bucket"
+
+    let readOver (q: FactSeriesQuery) =
+        sprintf "/revenue//%s/%s/" (ViewCitation.instant q.PeriodFrom) (ViewCitation.instant q.PeriodTo)
+
+    /// The reference to the bucket of `whole` starting `from`, and the same
+    /// written out by hand over `cut`.
+    let written (vw: ViewWorld) (cut: FactSeriesQuery) (whole: FactSeriesQuery) (from: DateTime) : string * string =
+        match Weekly.mintAt vw whole [ "north"; "s1" ] from with
+        | Error reason -> failtestf "the whole bucket must be citable: %s" reason
+        | Ok sound ->
+            let byHand = sound.Replace(readOver whole, readOver cut)
+            Expect.notEqual byHand sound "over the cut range"
+            sound, byHand
+
+    testList "a range that cuts a bucket cites none" [
+
+        test "it is refused by both mints, before a read, in the chart's words" {
+            let vw = world ()
+            let store = OnePass.ReadStore vw.World.Deps.Store
+
+            let vw = {
+                vw with
+                    World = {
+                        vw.World with
+                            Deps = { vw.World.Deps with Store = store }
+                    }
+            }
+
+            for name, cut, whole, starts in cuts do
+                let refused = chartRefusal vw cut
+                Expect.stringContains refused "does not start and end on its bucket boundaries" name
+                let before = store.Reads
+
+                let (), asks =
+                    Weekly.counted vw (fun () ->
+                        Expect.equal
+                            (Weekly.column vw cut |> Result.map _.Points.Length)
+                            (Error refused)
+                            (name + ": the column")
+
+                        for from in starts do
+                            Expect.equal
+                                (Weekly.mintAt vw cut [ "north"; "s1" ] from)
+                                (Error refused)
+                                (sprintf "%s: the bucket from %O, cut or whole" name from))
+
+                Expect.equal (store.Reads - before, asks) (0, 0) (name + ": nothing read, and the gate not asked")
+
+                Expect.isTrue
+                    ((Weekly.cited vw whole).Points |> List.forall _.Reference.IsOk)
+                    (name + ": the range it names is cited")
+
+                Expect.isGreaterThan store.Reads before (name + ": from reads the store counts")
+        }
+
+        test "a reference written out over it is refused by the gate, alone and beside a sound one" {
+            let vw = world ()
+
+            for name, cut, whole, starts in cuts do
+                let refused =
+                    ViewCitationRefused(ViewCitationRefusal.ReadRefused("unit_value", chartRefusal vw cut))
+
+                for from in starts do
+                    let sound, byHand = written vw cut whole from
+                    let admitted = Weekly.recheck vw sound
+                    let rendering = (OnePass.holds name admitted).Rendering
+
+                    let recheck references =
+                        OnePass.rechecked vw "reader" references
+
+                    let alone, did = OnePass.watched vw (recheck [ byHand ])
+                    Expect.equal alone [ refused ] (name + ": the chart's words")
+                    Expect.equal did { Reads = 0; Asks = 0; Rows = [] } (name + ": before a read")
+
+                    let _, one = OnePass.watched vw (recheck [ sound ])
+
+                    for references, checks in
+                        [
+                            [ sound; byHand ], [ admitted; refused ]
+                            [ byHand; sound ], [ refused; admitted ]
+                        ] do
+                        let answer, together, _ = OnePass.agreed vw name (recheck references)
+                        Expect.equal answer checks (name + ": the sound reference as it is alone")
+                        Expect.equal together.Reads one.Reads (name + ": and its reads")
+
+                    Expect.equal
+                        (OnePass.citing [ rendering, sound; rendering, byHand ]
+                         |> check vw (Weekly.gate vw)
+                         |> reasonsOf)
+                        [ UnresolvedReference byHand ]
+                        (name + ": the one offence of a narrative citing both")
+        }
+
+        test "what the gate refused before the range was asked about, it refuses as it did" {
+            let vw = world ()
+            let _, cut, whole, starts = cuts.Head
+            let _, byHand = written vw cut whole starts[1]
+
+            let reasonFor (change: string -> string) =
+                let changed = change byHand
+                Expect.notEqual changed byHand "changed"
+
+                match Weekly.recheck vw changed with
+                | ViewCitationRefused(ViewCitationRefusal.ReadRefused(_, reason)) -> reason
+                | other -> failtestf "a refused read, got %A" other
+
+            Expect.equal
+                (Weekly.recheck vw (byHand.Replace("@1.0.0/", "@0.9.0/")))
+                (ViewCitationMoved "1.0.0")
+                "a moved view"
+
+            match Weekly.recheck vw (byHand.Replace("unit_value@", "nowhere@")) with
+            | ViewCitationRefused(ViewCitationRefusal.UndeclaredView("nowhere", _)) -> ()
+            | other -> failtestf "an undeclared view, got %A" other
+
+            Expect.stringContains
+                (reasonFor _.Replace("/@isoWeek/", "/@fortnight/"))
+                "sums no buckets"
+                "a grain with no buckets"
+
+            Expect.stringContains
+                (reasonFor _.Replace("north%3Es1/2026-10-12/", "north%3Es1/2026-10-13/"))
+                "does not start a bucket"
+                "an instant that starts no bucket"
+        }
+
+        test "the mints refuse it as the chart does, before a view not declared or an instant that starts no bucket" {
+            let vw = world ()
+            let _, cut, _, starts = cuts.Head
+
+            let nowhere = {
+                cut with
+                    View =
+                        Some {
+                            ViewId = "nowhere"
+                            Arguments = Map.empty
+                        }
+            }
+
+            for q, from in [ nowhere, starts.Head; cut, starts.Head.AddDays 1.0 ] do
+                Expect.equal (Weekly.mintAt vw q [ "north"; "s1" ] from) (Error(chartRefusal vw q)) "the chart's words"
+
+            Expect.stringContains
+                (match Weekly.column vw { cut with Grain = Some "fortnight" } with
+                 | Error reason -> reason
+                 | Ok _ -> failtest "a grain with no buckets was cited")
+                "sums no buckets"
+                "a grain with no buckets, as over any range"
+        }
+
+        test "a point at the table's own periods is cited over any range" {
+            let vw = world ()
+
+            let figures =
+                Weekly.query "unit_value" "revenue" None |> Weekly.over 2 17 |> OnePass.cited vw
+
+            Expect.hasLength figures 29 "fifteen days of two sites, but the one that wrote nothing"
+
+            match check vw (Weekly.gate vw) (OnePass.citing figures) with
+            | Grounded _ -> ()
+            | other -> failtestf "every day must be admitted, got %A" other
+        }
+    ]
+
 let tests =
     testList "A grounded narrative cites a figure read through a declared view" [
         bucketTests
         columnTests
         onePassTests
+        cutRangeTests
         blockTests
         doorTests
         contractTests

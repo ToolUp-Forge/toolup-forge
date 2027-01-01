@@ -2119,12 +2119,13 @@ module ViewRegistry =
     /// sums each subject's heads into buckets (and refuses a metric that does
     /// not add up), for the figures; and one at the table's own grain, for the
     /// periods each bucket summed (`summedPeriods`). The second covers from
-    /// the first bucket's start to the last one's end, so a bucket the range
-    /// cuts is read whole; it is not made when no bucket has a figure. What
-    /// it holds is then taken a bucket at a time (`overBucket`) and walked, so
-    /// a bucket answers what a read of it alone answers, the cap on a walk's
-    /// result included. A refusal of either read refuses the whole; any other
-    /// is one bucket's. Pure over `read`.
+    /// the first bucket's start to the last one's end; it is not made when no
+    /// bucket has a figure. What it holds is then taken a bucket at a time
+    /// (`overBucket`) and walked, so a bucket answers what a read of it alone
+    /// answers, the cap on a walk's result included. A refusal of either read
+    /// refuses the whole; any other is one bucket's. The caller has refused a
+    /// range that cuts a bucket: its figure would sum fewer periods than are
+    /// named. Pure over `read`.
     let private readBuckets
         (views: RegisteredView list)
         (metric: string -> MetricDefinition option)
@@ -2234,8 +2235,8 @@ module ViewRegistry =
 
     /// The bucket of `request`'s coarser grain starting `from`, at `subject`
     /// (`readBuckets` of it alone, so the second read is of the bucket
-    /// alone). An instant that starts no bucket is refused before anything is
-    /// read.
+    /// alone). An instant that starts no bucket, and then a range that cuts
+    /// one, is refused before anything is read.
     let private readBucket
         (views: RegisteredView list)
         (metric: string -> MetricDefinition option)
@@ -2248,7 +2249,14 @@ module ViewRegistry =
         (from: DateTime)
         : Async<Result<BucketFigure, ViewCitationCheck>> =
         async {
-            match bucketEnd source.ViewId (FactPeriodGrain.ofRequest request.Grain) from with
+            let whole =
+                bucketEnd source.ViewId (FactPeriodGrain.ofRequest request.Grain) from
+                |> Result.bind (fun _ ->
+                    FactPeriodGrain.check request.Grain request.PeriodFrom request.PeriodTo
+                    |> Result.mapError (fun reason ->
+                        ViewCitationRefused(ViewCitationRefusal.ReadRefused(source.ViewId, reason))))
+
+            match whole with
             | Error check -> return Error check
             | Ok _ ->
                 match! readBuckets views metric shape read readAt request source (fun _ -> [ subject, from ]) with
@@ -2627,7 +2635,8 @@ module ViewRegistry =
 
     /// The view a series at a coarser period grain reads and that grain, or
     /// why no bucket of it is cited, known before anything is read: a series
-    /// of a table, one at the table's own periods, or a grain with no buckets.
+    /// of a table, one at the table's own periods, a grain with no buckets, or
+    /// a range that cuts a bucket, in the words the chart read refuses it in.
     let private bucketSource (request: FactSeriesQuery) : Result<FactSeriesViewSource * string, string> =
         let grain = FactPeriodGrain.ofRequest request.Grain
 
@@ -2638,7 +2647,9 @@ module ViewRegistry =
                 "The series is read at its table's own periods: cite its point by the reference ViewRegistry.citationOf mints."
         | Some source when not (List.contains grain FactPeriodGrain.all) ->
             Error(ViewCitation.describe (sumsNoBuckets source.ViewId grain))
-        | Some source -> Ok(source, grain)
+        | Some source ->
+            FactPeriodGrain.check request.Grain request.PeriodFrom request.PeriodTo
+            |> Result.map (fun grain -> source, grain)
 
     /// The `view:` reference to the bucket starting `from` of `subject`, read
     /// as `figure`, or the reason it has none.
@@ -2685,10 +2696,11 @@ module ViewRegistry =
     /// disclosure gate asked at `surface`, the bucket at its grain and the
     /// periods it summed at the table's own grain, and names the view and its
     /// version, the column, the read, the subject, the grain, those periods
-    /// and the arguments. The grounding gate reads both again. A metric that
-    /// does not add up, a bucket holding a withheld period, a bucket with no
-    /// number and a point at the table's own periods (cited by `citationOf`)
-    /// are refused by name. A period the bucket holds no row for is not named.
+    /// and the arguments. The grounding gate reads both again. A range that
+    /// does not start and end on the grain's buckets, a metric that does not
+    /// add up, a bucket holding a withheld period, a bucket with no number and
+    /// a point at the table's own periods (cited by `citationOf`) are refused
+    /// by name. A period the bucket holds no row for is not named.
     /// Each call makes both reads: `bucketCitations` cites every bucket of the
     /// series from one pair of them.
     let bucketCitation
@@ -2791,14 +2803,15 @@ module ViewRegistry =
     /// reads and not of two per point.
     ///
     /// What refuses a whole read is answered once, for the series: no view, a
-    /// view not declared, the table's own grain, a metric that does not add
-    /// up, a series over its point cap, or a read over the server's ceiling on
-    /// what a view's read holds. The second read holds every bucket's periods
-    /// at once, so it can pass that ceiling where the read of one bucket would
-    /// not: the call is then refused, naming the ceiling, and never falls back
-    /// to a read per bucket. Narrow the range or the subject prefix. The cap
-    /// on a view's result is held to one bucket at a time, as `bucketCitation`
-    /// holds it.
+    /// view not declared, the table's own grain, a range that does not start
+    /// and end on the grain's buckets, a metric that does not add up, a series
+    /// over its point cap, or a read over the server's ceiling on what a
+    /// view's read holds. The second read holds every bucket's periods at once,
+    /// so it can pass that ceiling where the read of one bucket would not: the
+    /// call is then refused, naming the ceiling, and never falls back to a
+    /// read per bucket. Narrow the range or the subject prefix. The cap on a
+    /// view's result is held to one bucket at a time, as `bucketCitation` holds
+    /// it.
     let bucketCitations
         (views: RegisteredView list)
         (deps: FactBrowseHandler.FactBrowseDeps)

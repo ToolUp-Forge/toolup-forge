@@ -738,6 +738,20 @@ narrative's reader and admits the figure only when:
   period that differs;
 - no period it sums is withheld from the reader. A withheld day withholds the week.
 
+**The series is read over whole buckets.** A week or a month is cited only from a request whose
+`PeriodFrom` and `PeriodTo` both start a bucket of its grain: Mondays for a week, firsts of a month
+for a month. Over any other range a bucket at the edge would sum only its days in range, while its
+reference named every day it holds. So both mints refuse the whole request, before anything is read,
+in the words the series read (`QuerySeries`) refuses it in, and the gate refuses a reference whose
+range cuts a bucket, whichever bucket it cites. The refusal names the range to ask for:
+
+```text
+A series at the period grain 'isoWeek' reads whole buckets, and 2026-10-07T00:00:00.0000000Z..2026-10-19T00:00:00.0000000Z
+does not start and end on its bucket boundaries: ask for 2026-10-05T00:00:00.0000000Z..2026-10-19T00:00:00.0000000Z.
+```
+
+A point at the table's own periods has no bucket to cut, so it is cited over any range.
+
 A report that cites a whole column of buckets asks for them in one call.
 `ViewRegistry.bucketCitations` takes the same reader and series request, with no subject and no
 bucket, and returns the series with a reference for each of its points or the reason a point has
