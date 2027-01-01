@@ -123,3 +123,35 @@ type IServiceAccountStore =
     /// meet returns `NoPermissionsDeclared` rather than a principal,
     /// because an empty map would read as unrestricted downstream.
     abstract ValidateToken: token: string -> Async<Result<ServiceAccountPrincipal, ServiceAccountError>>
+
+/// The guarded writes of a service-account store: a mint and a re-enable that
+/// happen only while the account still declares the permissions the caller was
+/// checked against, decided on the account the write itself reads.
+///
+/// A store that implements `IServiceAccountStore` implements this one beside
+/// it. It is a separate interface so that a store written without it still
+/// compiles and is still used: the host then checks the account first and acts
+/// second, and logs at start that a change made in between is not seen. A
+/// wrapper implements it only when the store beneath does.
+///
+/// In every member `declared` is the permission set the caller was checked
+/// against. `Ok(Ok _)` is the write, done. `Ok(Error account)` means the
+/// account declares something else: nothing was written, and `account` is what
+/// was read, so the caller can be checked against it and ask again. `Error` is
+/// every other refusal, as `IServiceAccountStore` gives it.
+type IGuardedServiceAccountStore =
+    /// `IServiceAccountStore.MintToken`, only while the account declares
+    /// exactly `declared`. The token's `ScopeSnapshot` MUST be that same set:
+    /// it is what stops an account widened after the mint from widening the
+    /// token.
+    abstract MintTokenIfDeclared:
+        request: ServiceAccountTokenMintRequest * declared: Map<string, ModulePermission list> ->
+            Async<Result<Result<MintedServiceAccountToken, ServiceAccount>, ServiceAccountError>>
+
+    /// `IServiceAccountStore.SetStatus` to `Active`, only while the account
+    /// declares exactly `declared`. The comparison and the write MUST be one
+    /// step: an account changed between them is compared again, never enabled
+    /// with what it has come to declare.
+    abstract EnableIfDeclared:
+        scopeId: string * accountId: string * declared: Map<string, ModulePermission list> * actorUserId: UserId ->
+            Async<Result<Result<ServiceAccount, ServiceAccount>, ServiceAccountError>>

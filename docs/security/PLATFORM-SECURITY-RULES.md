@@ -1290,13 +1290,23 @@ section eliminates structurally.
 > compared exactly, so a variant in case or spacing is a module the caller does
 > not hold. Anything not held is refused with HTTP 403, naming the permission and
 > the module, and nothing is stored.
+> A mint and a re-enable are decided on the account the write itself reads, so an
+> account another administrator widens during the call is judged as widened. The
+> store acts only while the account declares exactly what the caller was checked
+> against; otherwise it writes nothing and the caller is checked again, up to four
+> times, after which the call is refused as contended. A minted token records the
+> permissions that were checked and never acts with more, whatever the account
+> comes to declare. This holds for the built-in store, and for a deployment's own
+> store that implements `IGuardedServiceAccountStore`.
 > *Not bounded:* a platform administrator, whom module permissions do not
 > restrict, though in a team they still need the `Owner` or `Admin` role; a user
 > in their own personal scope, which they own outright; and disabling an account
 > or revoking a token, which grant nothing.
-> *Not covered:* the check and the mint or re-enable are two steps, so if another
-> administrator widens the account between them, the caller's mint or re-enable
-> applies to the wider set. A write surface declared outside `WriteGate.Surface`
+> *Not covered:* a deployment's own `IServiceAccountStore` that does not implement
+> `IGuardedServiceAccountStore`. There the check and the mint or re-enable are two
+> steps, so if another administrator widens the account between them, the caller's
+> mint or re-enable applies to the wider set. The host names such a store in a
+> warning each time it starts. A write surface declared outside `WriteGate.Surface`
 > (`_platform.forms`, `_platform.ai_settings` and `_scheduling` in this release)
 > is treated as a module name: an administrator restricted by module permissions
 > must hold it explicitly to grant it, even where their team role lets them write
@@ -1304,6 +1314,12 @@ section eliminates structurally.
 > **Evidence:**
 > `src/ToolUp.Platform.Server/Server/ServiceAccountApiHandler.fs` (`notHeldBy`,
 > `authorisedToGrant`, `authorisedToUse`, `answerRefusal`) ·
+> `src/ToolUp.Platform.Server/Server/IServiceAccountStore.fs`
+> (`IGuardedServiceAccountStore`) ·
+> `src/ToolUp.Platform.Server/Server/ServiceAccountStore.fs`
+> (`MintTokenIfDeclared`, `EnableIfDeclared`) ·
+> `src/ToolUp.Platform.Server/Server/Compose/ConfigurePipeline.fs`
+> (`reportUnguardedServiceAccountStore`, the warning at start) ·
 > `src/ToolUp.Platform.Server/Server/Compose/BuildRouteHandlers.fs`
 > (`serviceAccountApiHandler`, the mount that answers the refusal 403) ·
 > `src/ToolUp.Platform.Server/Server/MaintenanceApiHandler.fs`
@@ -1312,8 +1328,11 @@ section eliminates structurally.
 > (`ModulePermissions.grants`, `hasPermission`) ·
 > `src/ToolUp.Platform.Tests/InProcess/ServiceAccountApiHandlerTests.fs` (what a
 > caller holds against what is declared, for each of the four calls over the real
-> store; the personal scope; an empty permission list; and the 403 through the
-> composed router)
+> store; the personal scope; an empty permission list; the 403 through the
+> composed router; an account widened during a mint and during a re-enable; and
+> the warning at start) ·
+> `src/ToolUp.Platform.Tests/InProcess/ServiceAccountStoreTests.fs` (each guarded
+> write against what the account declares, with and without conditional writes)
 
 ---
 

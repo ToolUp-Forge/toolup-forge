@@ -55,7 +55,9 @@ open ToolUp.Remoting.Server
 //      the account already declares. `notHeldBy` states what a caller
 //      holds. The whole set is bounded, not the change, so an admin who
 //      cannot reach a module cannot re-declare it either; they can still
-//      drop it, revoke a token, or disable the account.
+//      drop it, revoke a token, or disable the account. Minting and
+//      re-enabling are decided on the account the write itself reads, where
+//      the store offers `IGuardedServiceAccountStore`.
 //
 // Gate 4 refuses with HTTP 403: it raises `PermissionsNotHeldException`,
 // which `answerRefusal`, the error handler on this API's mount, answers.
@@ -140,6 +142,11 @@ let internal answerRefusal (ex: exn) (_: RouteInfo<HttpContext>) : ErrorResult =
     | :? PermissionsNotHeldException -> ErrorResult.Propagate(Errors.refusal StatusCodes.Status403Forbidden ex.Message)
     | _ -> ErrorResult.Ignore
 
+/// How many times one mint or re-enable is checked and attempted while other
+/// administrators keep changing the account under it.
+[<Literal>]
+let private MaxGuardedAttempts = 4
+
 let serviceAccountApi (ctx: HttpContext) : IServiceAccountApi =
     let store =
         match ctx.RequestServices.GetService(typeof<IServiceAccountStore>) with
@@ -207,17 +214,42 @@ let serviceAccountApi (ctx: HttpContext) : IServiceAccountApi =
             f store scopeId)
 
     /// `authorised`, then gate 4 over the permissions the account declares.
+    /// `guarded` acts only while the account declares what was checked, and
+    /// otherwise answers the account it found, which is checked in its turn.
+    /// A store without the guarded writes is checked and then acted on with
+    /// `unguarded`.
     let authorisedToUse
         (act: string)
         (accountId: string)
-        (f: IServiceAccountStore -> string -> Async<Result<'T, string>>)
+        (guarded:
+            IGuardedServiceAccountStore
+                -> string
+                -> Map<string, ModulePermission list>
+                -> Async<Result<Result<'T, ServiceAccount>, ServiceAccountError>>)
+        (unguarded: IServiceAccountStore -> string -> Async<Result<'T, ServiceAccountError>>)
         : Async<Result<'T, string>> =
         authorised (fun store scopeId -> async {
+            let rec attempt (remaining: int) (account: ServiceAccount) = async {
+                requireHeld act account.Permissions
+
+                match store with
+                | :? IGuardedServiceAccountStore when remaining = 0 ->
+                    return
+                        Error
+                            "The service account's permissions kept changing while this was being done. Nothing was changed; try again."
+                | :? IGuardedServiceAccountStore as guardedStore ->
+                    match! guarded guardedStore scopeId account.Permissions with
+                    | Ok(Ok value) -> return Ok value
+                    | Ok(Error changed) -> return! attempt (remaining - 1) changed
+                    | Error e -> return Error(describe e)
+                | _ ->
+                    let! result = unguarded store scopeId
+                    return result |> Result.mapError describe
+            }
+
             match! store.Get(scopeId, accountId) with
             | Error e -> return Error(describe e)
-            | Ok account ->
-                requireHeld act account.Permissions
-                return! f store scopeId
+            | Ok account -> return! attempt MaxGuardedAttempts account
         })
 
     let actor = accessContext.UserId
@@ -251,15 +283,22 @@ let serviceAccountApi (ctx: HttpContext) : IServiceAccountApi =
 
         SetAccountStatus =
             fun (accountId, status) ->
-                let setStatus (store: IServiceAccountStore) scopeId = async {
-                    let! result = store.SetStatus(scopeId, accountId, status, UserId actor)
-                    return toResult id result
-                }
+                let setStatus (store: IServiceAccountStore) scopeId =
+                    store.SetStatus(scopeId, accountId, status, UserId actor)
 
                 match status with
                 | ServiceAccountStatus.Active ->
-                    authorisedToUse "enable a service account that declares" accountId setStatus
-                | ServiceAccountStatus.Disabled -> authorised setStatus
+                    authorisedToUse
+                        "enable a service account that declares"
+                        accountId
+                        (fun store scopeId declared ->
+                            store.EnableIfDeclared(scopeId, accountId, declared, UserId actor))
+                        setStatus
+                | ServiceAccountStatus.Disabled ->
+                    authorised (fun store scopeId -> async {
+                        let! result = setStatus store scopeId
+                        return toResult id result
+                    })
 
         SetAccountPermissions =
             fun (accountId, permissions) ->
@@ -284,27 +323,29 @@ let serviceAccountApi (ctx: HttpContext) : IServiceAccountApi =
                 })
 
         MintToken =
-            fun request ->
-                authorisedToUse
-                    "mint a token for a service account that declares"
-                    request.AccountId
-                    (fun store scopeId -> async {
-                        let! result =
-                            store.MintToken {
-                                AccountId = request.AccountId
-                                ScopeId = scopeId
-                                DisplayName = request.DisplayName
-                                IssuedBy = actor
-                                ExpiresAt = request.ExpiresAt
-                            }
+            fun request -> async {
+                let mintIn scopeId : ServiceAccountTokenMintRequest = {
+                    AccountId = request.AccountId
+                    ScopeId = scopeId
+                    DisplayName = request.DisplayName
+                    IssuedBy = actor
+                    ExpiresAt = request.ExpiresAt
+                }
 
-                        return
-                            result
-                            |> toResult (fun minted -> {
-                                Secret = minted.Secret
-                                Token = ServiceAccountTokenView.ofRecord minted.Record
-                            })
+                let! result =
+                    authorisedToUse
+                        "mint a token for a service account that declares"
+                        request.AccountId
+                        (fun store scopeId declared -> store.MintTokenIfDeclared(mintIn scopeId, declared))
+                        (fun store scopeId -> store.MintToken(mintIn scopeId))
+
+                return
+                    result
+                    |> Result.map (fun minted -> {
+                        Secret = minted.Secret
+                        Token = ServiceAccountTokenView.ofRecord minted.Record
                     })
+            }
 
         RevokeToken =
             fun tokenId ->

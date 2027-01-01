@@ -143,7 +143,7 @@ let private listUnder<'T> (docs: BlobDocumentStore<'T>) (logger: ILogger) (prefi
 /// There is no signing key to cache and no authority memo, so two
 /// replicas cannot disagree about whether a token is live. Every document
 /// goes through the platform's durable document store
-/// (`BlobDocumentStore`): a read-modify-write (`SetStatus`,
+/// (`BlobDocumentStore`): a read-modify-write (`SetStatus`, `EnableIfDeclared`,
 /// `SetPermissions`, `RevokeToken`) is one guarded update, conditional where
 /// the backend has the ETag seam, so a concurrent writer on another replica
 /// is replayed rather than lost; an unreadable record is `StorageFailed`,
@@ -180,30 +180,25 @@ type BlobServiceAccountStore(storage: IBlobStorage, audit: IAuditLog, logger: IL
     }
 
     /// One guarded read-modify-write of an account in its scope. `change`
-    /// sees the stored account and returns the replacement, or `Error` to
-    /// refuse; nothing is written on a refusal.
-    let changeAccount
-        (scopeId: string)
-        (accountId: string)
-        (change: ServiceAccount -> Result<ServiceAccount, ServiceAccountError>)
-        =
-        async {
-            let! outcome =
-                accountDocs.Update(
-                    platformScope,
-                    accountPath scopeId accountId,
-                    function
-                    | None -> BlobUpdate.Keep(Error ServiceAccountError.AccountNotFound)
-                    | Some account when account.ScopeId <> scopeId ->
-                        BlobUpdate.Keep(Error ServiceAccountError.ScopeMismatch)
-                    | Some account ->
-                        match change account with
-                        | Error e -> BlobUpdate.Keep(Error e)
-                        | Ok updated -> BlobUpdate.Write(updated, Ok(account, updated))
-                )
+    /// sees the stored account and decides what is written; it runs again over
+    /// the fresh account when a concurrent writer got there first.
+    let changeAccount (scopeId: string) (accountId: string) (change: ServiceAccount -> BlobUpdate<ServiceAccount, 'R>) = async {
+        let! outcome =
+            accountDocs.Update(
+                platformScope,
+                accountPath scopeId accountId,
+                function
+                | None -> BlobUpdate.Keep(Error ServiceAccountError.AccountNotFound)
+                | Some account when account.ScopeId <> scopeId ->
+                    BlobUpdate.Keep(Error ServiceAccountError.ScopeMismatch)
+                | Some account ->
+                    match change account with
+                    | BlobUpdate.Keep result -> BlobUpdate.Keep(Ok result)
+                    | BlobUpdate.Write(updated, result) -> BlobUpdate.Write(updated, Ok result)
+            )
 
-            return outcome |> Result.mapError storageFailed |> Result.bind id
-        }
+        return outcome |> Result.mapError storageFailed |> Result.bind id
+    }
 
     let recordAudit (scopeId: string) (event: AuditEvent) =
         let what = sprintf "%s audit" (AuditEvent.eventTypeName event)
@@ -230,6 +225,80 @@ type BlobServiceAccountStore(storage: IBlobStorage, audit: IAuditLog, logger: IL
 
     let moduleNames (permissions: Map<string, ModulePermission list>) =
         permissions |> Map.toList |> List.map fst |> List.sort
+
+    let recordStatusChange (scopeId: string) (accountId: string) (status: ServiceAccountStatus) (actorUserId: UserId) =
+        recordAudit
+            scopeId
+            (AuditEvent.ServiceAccountStatusChanged {
+                UserId = actorUserId
+                AccountId = accountId
+                Disabled = (status = ServiceAccountStatus.Disabled)
+            })
+
+    /// Mint on the account as it was read. The token's snapshot is that
+    /// account's permissions, so nothing written to the account afterwards
+    /// widens the token.
+    let mintOn (account: ServiceAccount) (request: ServiceAccountTokenMintRequest) = async {
+        if account.Status = ServiceAccountStatus.Disabled then
+            // A disabled principal must not be able to acquire fresh
+            // credentials — otherwise "disable" is only a pause on
+            // the tokens that already exist.
+            return Error ServiceAccountError.AccountDisabled
+        else
+            let now = DateTimeOffset.UtcNow
+
+            let expiresAt =
+                match request.ExpiresAt with
+                | Some at -> at
+                | None -> now + ServiceAccountTypes.DefaultTokenLifetime
+
+            let tokenId = randomBase64Url 16
+            let salt = randomBase64Url 16
+            let secret = randomBase64Url ServiceAccountTypes.SecretBytes
+
+            let record = {
+                TokenId = tokenId
+                AccountId = account.AccountId
+                ScopeId = account.ScopeId
+                Salt = salt
+                SecretHash = hashSecret salt secret
+                DisplayName = request.DisplayName
+                IssuedBy = request.IssuedBy
+                IssuedAt = now
+                ExpiresAt = expiresAt
+                Revoked = false
+                ScopeSnapshot = account.Permissions
+            }
+
+            match! create tokenDocs (tokenPath account.ScopeId tokenId) record with
+            | Error e -> return Error e
+            | Ok() ->
+                // Pointer written AFTER the record, so a crash
+                // between the two leaves an unreachable token rather
+                // than a pointer to a token that does not exist. The
+                // failure direction that matters is the one where a
+                // credential is handed out and cannot be revoked;
+                // this ordering cannot produce it, because the mint
+                // does not return until both writes land.
+                match! create pointerDocs (DocPath.ofString (tokenScopePointer tokenId)) account.ScopeId with
+                | Error e -> return Error e
+                | Ok() ->
+                    recordAudit
+                        account.ScopeId
+                        (AuditEvent.ServiceAccountTokenMinted {
+                            UserId = UserId request.IssuedBy
+                            AccountId = account.AccountId
+                            TokenId = tokenId
+                            DisplayName = request.DisplayName
+                            ExpiresAt = expiresAt
+                        })
+
+                    return
+                        Ok {
+                            Secret = ServiceAccountTypes.formatToken tokenId secret
+                            Record = record
+                        }
+    }
 
     interface IServiceAccountStore with
 
@@ -273,18 +342,15 @@ type BlobServiceAccountStore(storage: IBlobStorage, audit: IAuditLog, logger: IL
         }
 
         member _.SetStatus(scopeId, accountId, status, actorUserId) = async {
-            match! changeAccount scopeId accountId (fun account -> Ok { account with Status = status }) with
-            | Error e -> return Error e
-            | Ok(_, updated) ->
-                recordAudit
-                    scopeId
-                    (AuditEvent.ServiceAccountStatusChanged {
-                        UserId = actorUserId
-                        AccountId = accountId
-                        Disabled = (status = ServiceAccountStatus.Disabled)
-                    })
+            let! changed =
+                changeAccount scopeId accountId (fun account ->
+                    let updated = { account with Status = status }
+                    BlobUpdate.Write(updated, updated))
 
-                return Ok updated
+            if changed.IsOk then
+                recordStatusChange scopeId accountId status actorUserId
+
+            return changed
         }
 
         member _.SetPermissions(scopeId, accountId, permissions, actorUserId) = async {
@@ -293,10 +359,12 @@ type BlobServiceAccountStore(storage: IBlobStorage, audit: IAuditLog, logger: IL
             | Ok() ->
                 match!
                     changeAccount scopeId accountId (fun account ->
-                        Ok {
+                        let updated = {
                             account with
                                 Permissions = permissions
-                        })
+                        }
+
+                        BlobUpdate.Write(updated, (account, updated)))
                 with
                 | Error e -> return Error e
                 | Ok(before, updated) ->
@@ -315,65 +383,7 @@ type BlobServiceAccountStore(storage: IBlobStorage, audit: IAuditLog, logger: IL
         member _.MintToken(request) = async {
             match! readAccount request.ScopeId request.AccountId with
             | Error e -> return Error e
-            | Ok account when account.Status = ServiceAccountStatus.Disabled ->
-                // A disabled principal must not be able to acquire fresh
-                // credentials — otherwise "disable" is only a pause on
-                // the tokens that already exist.
-                return Error ServiceAccountError.AccountDisabled
-            | Ok account ->
-                let now = DateTimeOffset.UtcNow
-
-                let expiresAt =
-                    match request.ExpiresAt with
-                    | Some at -> at
-                    | None -> now + ServiceAccountTypes.DefaultTokenLifetime
-
-                let tokenId = randomBase64Url 16
-                let salt = randomBase64Url 16
-                let secret = randomBase64Url ServiceAccountTypes.SecretBytes
-
-                let record = {
-                    TokenId = tokenId
-                    AccountId = account.AccountId
-                    ScopeId = account.ScopeId
-                    Salt = salt
-                    SecretHash = hashSecret salt secret
-                    DisplayName = request.DisplayName
-                    IssuedBy = request.IssuedBy
-                    IssuedAt = now
-                    ExpiresAt = expiresAt
-                    Revoked = false
-                    ScopeSnapshot = account.Permissions
-                }
-
-                match! create tokenDocs (tokenPath account.ScopeId tokenId) record with
-                | Error e -> return Error e
-                | Ok() ->
-                    // Pointer written AFTER the record, so a crash
-                    // between the two leaves an unreachable token rather
-                    // than a pointer to a token that does not exist. The
-                    // failure direction that matters is the one where a
-                    // credential is handed out and cannot be revoked;
-                    // this ordering cannot produce it, because the mint
-                    // does not return until both writes land.
-                    match! create pointerDocs (DocPath.ofString (tokenScopePointer tokenId)) account.ScopeId with
-                    | Error e -> return Error e
-                    | Ok() ->
-                        recordAudit
-                            account.ScopeId
-                            (AuditEvent.ServiceAccountTokenMinted {
-                                UserId = UserId request.IssuedBy
-                                AccountId = account.AccountId
-                                TokenId = tokenId
-                                DisplayName = request.DisplayName
-                                ExpiresAt = expiresAt
-                            })
-
-                        return
-                            Ok {
-                                Secret = ServiceAccountTypes.formatToken tokenId secret
-                                Record = record
-                            }
+            | Ok account -> return! mintOn account request
         }
 
         member _.ListTokens(scopeId, accountId) = async {
@@ -467,6 +477,40 @@ type BlobServiceAccountStore(storage: IBlobStorage, audit: IAuditLog, logger: IL
                                                 Permissions = effective
                                                 ExpiresAt = record.ExpiresAt
                                             }
+        }
+
+    // The mint decides on the one read its token's snapshot is taken from, so
+    // it needs no condition on the account it does not write. The re-enable
+    // decides inside the update, which runs again when its write loses.
+    interface IGuardedServiceAccountStore with
+
+        member _.MintTokenIfDeclared(request, declared) = async {
+            match! readAccount request.ScopeId request.AccountId with
+            | Error e -> return Error e
+            | Ok account when account.Permissions <> declared -> return Ok(Error account)
+            | Ok account ->
+                let! minted = mintOn account request
+                return minted |> Result.map Ok
+        }
+
+        member _.EnableIfDeclared(scopeId, accountId, declared, actorUserId) = async {
+            let! outcome =
+                changeAccount scopeId accountId (fun account ->
+                    if account.Permissions <> declared then
+                        BlobUpdate.Keep(Error account)
+                    else
+                        let updated = {
+                            account with
+                                Status = ServiceAccountStatus.Active
+                        }
+
+                        BlobUpdate.Write(updated, Ok updated))
+
+            match outcome with
+            | Ok(Ok _) -> recordStatusChange scopeId accountId ServiceAccountStatus.Active actorUserId
+            | _ -> ()
+
+            return outcome
         }
 
 /// Construct the default blob-backed store. Mirrors

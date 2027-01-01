@@ -9,6 +9,7 @@ open System.Text.Json
 open System.Threading.Tasks
 open Expecto
 open Giraffe
+open Microsoft.AspNetCore.Builder
 open Microsoft.AspNetCore.Http
 open Microsoft.Extensions.DependencyInjection
 open ToolUp.Platform
@@ -520,6 +521,362 @@ let private statusTests =
         }
     ]
 
+/// Blob storage over `inner` on which another administrator acts at a chosen
+/// moment: `afterRead n` runs once the `n`-th read of an account has been
+/// taken and before the reader has it, so the reader holds what was there
+/// before the act. `conditional` is whether the storage offers conditional
+/// writes.
+type private InterleavedStorage(inner: InMemoryBlobStorage, conditional: bool, afterRead: int -> Async<unit>) =
+    let blob = inner :> IBlobStorage
+    let cas = inner :> IConditionalBlobStorage
+    let mutable reads = 0
+
+    let interleave (blobName: string) (read: Async<'T>) = async {
+        let! answer = read
+
+        if blobName.Contains "/accounts/" then
+            reads <- reads + 1
+            do! afterRead reads
+
+        return answer
+    }
+
+    /// The reads of an account so far.
+    member _.Reads = reads
+
+    interface IConditionalWriteCapability with
+        member _.HonoursConditionalWrites = conditional
+
+    interface IConditionalBlobStorage with
+        member _.DownloadWithETag(container, blobName) =
+            interleave blobName (cas.DownloadWithETag(container, blobName))
+
+        member _.UploadWithETag(container, blobName, content, condition) =
+            cas.UploadWithETag(container, blobName, content, condition)
+
+    interface IBlobStorage with
+        member _.Download(container, blobName) =
+            interleave blobName (blob.Download(container, blobName))
+
+        member _.Upload(container, blobName, content) =
+            blob.Upload(container, blobName, content)
+
+        member _.Delete(container, blobName) = blob.Delete(container, blobName)
+        member _.List(container, prefix) = blob.List(container, prefix)
+        member _.Exists(container, blobName) = blob.Exists(container, blobName)
+        member _.GetMetadata(container, blobName) = blob.GetMetadata(container, blobName)
+
+        member _.DownloadRange(container, blobName, offset, length) =
+            blob.DownloadRange(container, blobName, offset, length)
+
+        member _.CanComposeFrom = blob.CanComposeFrom
+
+        member _.ComposeFrom(container, target, sources) =
+            blob.ComposeFrom(container, target, sources)
+
+        member _.Erase(container, prefix, policy, dryRun) =
+            blob.Erase(container, prefix, policy, dryRun)
+
+/// An account another administrator keeps changing. `Store` is the built-in
+/// store the request reaches; `Direct` is the same data, seen without the
+/// interleaving.
+type private Interleaving = {
+    Account: ServiceAccount
+    Store: IServiceAccountStore
+    Direct: IServiceAccountStore
+    Storage: InterleavedStorage
+}
+
+/// An account declaring `declared`, whose permissions another administrator
+/// replaces with `change n` after its `n`-th read.
+let private interleaving conditional status declared (change: int -> (string * ModulePermission list) list option) = async {
+    let inner = InMemoryBlobStorage()
+
+    let storeOver storage =
+        ServiceAccountStore.create storage (NoOpAuditLog()) Logger.silent
+
+    let direct = storeOver inner
+    let! account = seed direct declared
+    let! _ = direct.SetStatus(teamId, account.AccountId, status, UserId "bob")
+
+    let storage =
+        InterleavedStorage(
+            inner,
+            conditional,
+            fun read -> async {
+                match change read with
+                | None -> ()
+                | Some permissions ->
+                    let! changed =
+                        direct.SetPermissions(teamId, account.AccountId, Map.ofList permissions, UserId "bob")
+
+                    Expect.isOk changed "the other administrator's change is stored"
+            }
+        )
+
+    return {
+        Account = account
+        Store = storeOver storage
+        Direct = direct
+        Storage = storage
+    }
+}
+
+let private narrow = [ "Reports", [ ModulePermission.Read ] ]
+let private wide = [ "Reports", [ ModulePermission.Read ]; "Payroll", everything ]
+
+/// Holds all of `narrow` and nothing of what `wide` adds.
+let private narrowAdmin = adminHolding [ "Reports", [ ModulePermission.Admin ] ]
+
+let private widenedAfter (read: int) (n: int) = if n = read then Some wide else None
+
+let private interleavedTests =
+    testList "an account another administrator changes during the call" [
+        let bodyOf methodName =
+            boundedCalls
+            |> List.pick (fun (name, _, body) -> if name = methodName then Some body else None)
+
+        let expect403 (methodName: string) (raced: Interleaving) = async {
+            let! status, answer = post raced.Store narrowAdmin methodName (bodyOf methodName raced.Account.AccountId)
+            Expect.equal status StatusCodes.Status403Forbidden $"refused; the body was {answer}"
+            use doc = JsonDocument.Parse answer
+            let error = doc.RootElement.GetProperty("error").GetString()
+            Expect.stringContains error "permissions you hold yourself. You do not hold" "the bound's own sentence"
+            Expect.stringContains error "'Payroll'" "naming what the wider account declares"
+
+            let! stored = raced.Direct.Get(teamId, raced.Account.AccountId)
+            Expect.equal (stored |> Result.map _.Permissions) (Ok(Map.ofList wide)) "the account was widened"
+            return stored
+        }
+
+        for conditional in [ true; false ] do
+            let over =
+                if conditional then
+                    "conditional writes"
+                else
+                    "no conditional writes"
+
+            testCaseAsync $"a mint is refused 403 when it was widened after the check, over {over}"
+            <| async {
+                let! raced = interleaving conditional ServiceAccountStatus.Active narrow (widenedAfter 1)
+                let! _ = expect403 "MintToken" raced
+                let! tokens = raced.Direct.ListTokens(teamId, raced.Account.AccountId)
+                Expect.isEmpty tokens "no token was minted"
+            }
+
+            testCaseAsync $"a re-enable is refused 403 when it was widened after the check, over {over}"
+            <| async {
+                let! raced = interleaving conditional ServiceAccountStatus.Disabled narrow (widenedAfter 1)
+                let! stored = expect403 "SetAccountStatus" raced
+
+                Expect.equal
+                    (stored |> Result.map _.Status)
+                    (Ok ServiceAccountStatus.Disabled)
+                    "the account stays disabled"
+            }
+
+        testCaseAsync "a re-enable is refused 403 when it was widened after the write's own read"
+        <| async {
+            let! raced = interleaving true ServiceAccountStatus.Disabled narrow (widenedAfter 2)
+            let! stored = expect403 "SetAccountStatus" raced
+            Expect.equal (stored |> Result.map _.Status) (Ok ServiceAccountStatus.Disabled) "the account stays disabled"
+        }
+
+        testCaseAsync "a re-enable over no conditional writes never enables what was not checked"
+        <| async {
+            // Without conditional writes the change made between the write's
+            // read and the write is lost, as it is for every document there;
+            // what is enabled is still what was checked.
+            let! raced = interleaving false ServiceAccountStatus.Disabled narrow (widenedAfter 2)
+            let api = apiAs raced.Store TeamRole.Admin narrowAdmin
+            let! enabled = api.SetAccountStatus(raced.Account.AccountId, ServiceAccountStatus.Active)
+            expectOk "what was checked is within the caller's own" enabled |> ignore
+            Expect.equal raced.Storage.Reads 2 "the change was made after the write's read"
+            let! stored = raced.Direct.Get(teamId, raced.Account.AccountId)
+            Expect.equal (stored |> Result.map _.Permissions) (Ok(Map.ofList narrow)) "enabled with what was checked"
+        }
+
+        testCaseAsync "a mint whose own read came before the widening makes a token of what was checked"
+        <| async {
+            let! raced = interleaving true ServiceAccountStatus.Active narrow (widenedAfter 2)
+            let! minted = (apiAs raced.Store TeamRole.Admin narrowAdmin).MintToken(mintOn raced.Account.AccountId)
+            let secret = (expectOk "what was checked is within the caller's own" minted).Secret
+            let! stored = raced.Direct.Get(teamId, raced.Account.AccountId)
+            Expect.equal (stored |> Result.map _.Permissions) (Ok(Map.ofList wide)) "the account was widened"
+            let! principal = raced.Direct.ValidateToken secret
+
+            Expect.equal
+                (principal |> Result.map _.Permissions)
+                (Ok(Map.ofList narrow))
+                "the token acts with what was checked, not with what was added"
+        }
+
+        testCaseAsync "a change that stays within the caller's own permissions does not refuse the mint"
+        <| async {
+            let changed = [ "Reports", [ ModulePermission.Write ] ]
+
+            let! raced =
+                interleaving true ServiceAccountStatus.Active narrow (fun n -> if n = 1 then Some changed else None)
+
+            let! minted = (apiAs raced.Store TeamRole.Admin narrowAdmin).MintToken(mintOn raced.Account.AccountId)
+            expectOk "checked again and allowed" minted |> ignore
+            let! tokens = raced.Direct.ListTokens(teamId, raced.Account.AccountId)
+            Expect.equal (tokens |> List.map _.ScopeSnapshot) [ Map.ofList changed ] "a token of the changed account"
+        }
+
+        testCaseAsync "a mint on an account that changes at every read ends, without a token"
+        <| async {
+            let other = [ "Reports", [ ModulePermission.Write ] ]
+
+            let! raced =
+                interleaving true ServiceAccountStatus.Active narrow (fun n ->
+                    Some(if n % 2 = 1 then other else narrow))
+
+            let! result = (apiAs raced.Store TeamRole.Admin narrowAdmin).MintToken(mintOn raced.Account.AccountId)
+
+            match result with
+            | Ok _ -> failtest "no attempt saw the account it was checked against"
+            | Error e -> Expect.stringContains e "try again" "the caller is told what to do"
+
+            Expect.isLessThan raced.Storage.Reads 10 "a bounded number of attempts"
+            let! tokens = raced.Direct.ListTokens(teamId, raced.Account.AccountId)
+            Expect.isEmpty tokens "no token was minted"
+        }
+    ]
+
+/// A deployment's own store, written before the guarded writes existed.
+type private StoreWithoutGuardedWrites(inner: IServiceAccountStore) =
+    interface IServiceAccountStore with
+        member _.Create request = inner.Create request
+        member _.Get(scopeId, accountId) = inner.Get(scopeId, accountId)
+        member _.List scopeId = inner.List scopeId
+
+        member _.SetStatus(scopeId, accountId, status, actor) =
+            inner.SetStatus(scopeId, accountId, status, actor)
+
+        member _.SetPermissions(scopeId, accountId, permissions, actor) =
+            inner.SetPermissions(scopeId, accountId, permissions, actor)
+
+        member _.MintToken request = inner.MintToken request
+        member _.ListTokens(scopeId, accountId) = inner.ListTokens(scopeId, accountId)
+
+        member _.RevokeToken(scopeId, tokenId, actor) =
+            inner.RevokeToken(scopeId, tokenId, actor)
+
+        member _.ValidateToken token = inner.ValidateToken token
+
+/// What the host logs while it mounts the service-account stage over
+/// `services`, in `mode`.
+let private logOfStart mode (register: IServiceCollection -> unit) : string list =
+    let builder = WebApplication.CreateBuilder()
+    let logger = Logger.recording ()
+
+    let config = {
+        ServerConfig.defaults with
+            Stores = {
+                ServerConfig.defaults.Stores with
+                    ServiceAccounts = mode
+            }
+    }
+
+    builder.Services
+        .AddSingleton<IBlobStorage>(InMemoryBlobStorage() :> IBlobStorage)
+        .AddSingleton<IAuditLog>(NoOpAuditLog() :> IAuditLog)
+        .AddSingleton<ILogger>(logger :> ILogger)
+    |> ignore
+
+    register builder.Services
+    ComposeStores.registerServiceAccountStore builder.Services config
+    use app = builder.Build()
+
+    let stage =
+        ConfigurePipeline.stages |> List.find (fun s -> s.Name = "ServiceAccountToken")
+
+    Expect.isTrue (stage.When config) "the stage mounts"
+
+    stage.Mount {
+        App = app
+        Config = config
+        Logger = logger
+        MetricsSink = Metrics.NoOpMetricsSink()
+        Extensions = ComposeExtensions.empty
+        Router = choose
+        DevRoutes = []
+    }
+
+    logger.Lines |> List.map _.Message
+
+let private unguardedStoreTests =
+    testList "a store without the guarded writes" [
+        for name, caller, declared, refusedOn in cases do
+            testCaseAsync $"checks a mint and a re-enable before the act, on an account declaring {name}"
+            <| async {
+                let inner = freshStore ()
+                let store = StoreWithoutGuardedWrites inner
+                let! account = seed inner declared
+                let api = apiAs store TeamRole.Admin caller
+                let mint = api.MintToken(mintOn account.AccountId)
+                let enable = api.SetAccountStatus(account.AccountId, ServiceAccountStatus.Active)
+
+                match refusedOn with
+                | None ->
+                    let! minted = mint
+                    expectOk "minted" minted |> ignore
+                    let! _ = inner.SetStatus(teamId, account.AccountId, ServiceAccountStatus.Disabled, UserId "bob")
+                    let! enabled = enable
+                    Expect.equal (expectOk "enabled" enabled).Status ServiceAccountStatus.Active "re-enabled"
+                | Some moduleName ->
+                    do! expectRefused moduleName mint
+                    do! expectRefused moduleName enable
+            }
+
+        for mode in [ EnabledServiceAccounts; CustomServiceAccountStore ] do
+            testCase $"is named in the log, once, when the host starts under {mode}"
+            <| fun _ ->
+                let log =
+                    logOfStart mode (fun services ->
+                        services.AddSingleton<IServiceAccountStore>(StoreWithoutGuardedWrites(freshStore ()))
+                        |> ignore)
+
+                Expect.hasLength log 1 "one line"
+                Expect.stringContains log[0] typeof<StoreWithoutGuardedWrites>.FullName "names the store"
+                Expect.stringContains log[0] "does not implement IGuardedServiceAccountStore" "says what it lacks"
+
+            testCase $"is not reported for a store that has them, under {mode}"
+            <| fun _ ->
+                let log =
+                    logOfStart mode (fun services ->
+                        services.AddSingleton<IServiceAccountStore>(freshStore ()) |> ignore)
+
+                Expect.isEmpty log "nothing to say"
+
+        testCase "is not reported for the built-in store"
+        <| fun _ -> Expect.isEmpty (logOfStart EnabledServiceAccounts ignore) "nothing to say"
+
+        testCase "is reported when it is registered per request"
+        <| fun _ ->
+            let log =
+                logOfStart CustomServiceAccountStore (fun services ->
+                    services.AddScoped<IServiceAccountStore>(fun _ -> StoreWithoutGuardedWrites(freshStore ()))
+                    |> ignore)
+
+            Expect.hasLength log 1 "one line"
+            Expect.stringContains log[0] typeof<StoreWithoutGuardedWrites>.FullName "names the store"
+
+        testCase "never stops the host: a store that cannot be built at start is a line in the log"
+        <| fun _ ->
+            let log =
+                logOfStart CustomServiceAccountStore (fun services ->
+                    services.AddSingleton<IServiceAccountStore>(fun _ -> failwith "directory offline")
+                    |> ignore)
+
+            Expect.hasLength log 1 "one line"
+            Expect.stringContains log[0] "directory offline" "says why"
+
+        testCase "never stops the host: a custom store nobody registered is a line in the log"
+        <| fun _ -> Expect.hasLength (logOfStart CustomServiceAccountStore ignore) 1 "one line"
+    ]
+
 [<Tests>]
 let tests =
     testList "ServiceAccountApiHandler — bounded by the caller's own permissions" [
@@ -529,4 +886,6 @@ let tests =
         enableTests
         orderTests
         statusTests
+        interleavedTests
+        unguardedStoreTests
     ]

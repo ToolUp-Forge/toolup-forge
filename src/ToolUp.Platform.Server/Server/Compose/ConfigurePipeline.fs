@@ -108,6 +108,28 @@ let private stage name condition mount : Stage = {
     Mount = mount
 }
 
+/// The service-account store a request would be given. `ActivatorUtilities`
+/// builds it, so the store arrives by constructor injection, as a middleware's
+/// dependencies do.
+type internal ComposedServiceAccountStore(store: IServiceAccountStore) =
+    member _.Store = store
+
+/// Log, by name, a composed service-account store without the guarded writes.
+/// Nothing here stops the host: a store that cannot be resolved at start is
+/// left to fail on the request that needs it.
+let private reportUnguardedServiceAccountStore (app: WebApplication) (logger: ILogger) : unit =
+    try
+        use scope = app.Services.CreateScope()
+
+        match ActivatorUtilities.CreateInstance<ComposedServiceAccountStore>(scope.ServiceProvider).Store with
+        | :? IGuardedServiceAccountStore -> ()
+        | store ->
+            logger.Warn
+                $"The service-account store '{store.GetType().FullName}' does not implement IGuardedServiceAccountStore. Minting a token and re-enabling an account check the caller's permissions first and act second, so a change another administrator makes to the account in between is not seen."
+    with ex ->
+        logger.Warn
+            $"The service-account store could not be resolved at start, so whether it implements IGuardedServiceAccountStore is not known: {ex.Message}"
+
 /// The pipeline, in order.
 let stages: Stage list = [
     // Forwarded-headers and HTTPS redirection must run before scope
@@ -288,6 +310,8 @@ let stages: Stage list = [
             | EnabledServiceAccounts
             | CustomServiceAccountStore -> true)
         (fun i ->
+            reportUnguardedServiceAccountStore i.App i.Logger
+
             i.App.UseMiddleware<ServiceAccountTokenHandler.ServiceAccountTokenMiddleware>()
             |> ignore)
 
