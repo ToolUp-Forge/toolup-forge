@@ -436,8 +436,16 @@ their `RetrievedSource.Origin` (`AnswerVerifier.admittedChunks`) in prompt order
 `IAnswerVerifier` is asked over the turn's Facts, as before. A Fact that reaches the turn by retrieval carries its
 metric (`RetrievedSource.FactMetric`), so two retrieved Facts compare as two a tool returned do.
 
+A root that reads the gate's mode from configuration reads it with `AnswerGateMode.tryParse`. It answers the mode for
+`off`, `annotate` or `strict`, in any letter case and with surrounding space ignored, and an error naming the value and
+those three tokens for anything else. `null` and a blank string are errors too, so the root decides what an absent
+setting means. `AnswerGateMode.parse` is obsolete: it reads a misspelt `strict` as `AnswerGateOff`.
+
 ```fsharp skip=signature
 module AnswerVerifier =
+    module AnswerGateMode =
+        val toString: AnswerGateMode -> string
+        val tryParse: string -> Result<AnswerGateMode, string>
     [<Literal>]
     val StrictFactOnlyMode: string
     val admittedChunks: Chunk list -> RetrievedSource list -> AdmittedChunk list
