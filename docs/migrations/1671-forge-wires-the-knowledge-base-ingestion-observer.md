@@ -39,6 +39,8 @@ app
   passed one is not called, and an information log line says so. If you built yours over another channel,
   announcements now go to the deployment's channel. If you built it over another store, that store is no longer
   updated; wrap the observer in an `IIngestionStatusObserver` of your own to have it called as well.
+- **A root that passes an observer of its own which calls the knowledge base's** keeps it. The registered observer is
+  called first and makes the announcement, so the inner one may be dropped.
 - **A root that calls `register` and passed no observer** now sees its documents reach `Complete` or `Failed`, and
   their uploaders are notified. Before, they stayed at `Embedding`. A declared collection file whose chunks fail to
   embed is now recorded as `Failed`, so the next start ingests it again.

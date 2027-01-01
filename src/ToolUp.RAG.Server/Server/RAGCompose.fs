@@ -816,12 +816,15 @@ module internal RagRuntime =
                 member _.DeleteByScope scope = pipeline.DeleteByScope scope
             }
 
-    /// The observers `passed` in the options followed by those `registered`
-    /// in the container, each called once. An observer equals itself and
+    /// The observers `registered` in the container followed by those `passed`
+    /// in the options, each called once. An observer equals itself and
     /// whatever one of the registered `identities` says it equals. Of equal
     /// observers a registered one is kept over a passed one, and a later
     /// registration over an earlier: what the container built runs over the
     /// deployment's own services, which a root composing by hand may not hold.
+    /// For the same reason the registered ones are called first: one nested
+    /// inside a passed observer cannot be recognised, and a chunk moves its
+    /// attempt for the first observer that reports it.
     let composeObservers
         (logger: ILogger)
         (identities: IEqualityComparer<IIngestionStatusObserver> list)
@@ -843,7 +846,7 @@ module internal RagRuntime =
             logger.Info
                 "[RAG] An observer passed to RagOptions.withIngestionObserver is not called: a companion registered its own, which is. The call can be removed."
 
-        kept @ registered
+        registered @ kept
 
     /// The runtime the container built, building it on first use.
     let resolve (sp: System.IServiceProvider) : RagRuntime = sp.GetRequiredService<RagRuntime>()
@@ -1330,8 +1333,8 @@ let composeRAG (options: RagOptions) (app: ServerApp) : ServerApp =
                 | Some overridePipeline, None -> RagRuntime.nonOwning overridePipeline
                 | None, _ -> pipeline
 
-            // The observers the options carry, then the ones the container
-            // holds, then the Data Manager's; each fires independently.
+            // The container's observers, then the ones the options carry, then
+            // the Data Manager's; each fires independently.
             let ingestionObservers = composedObservers @ [ dataManagerIngestionObserver ]
 
             {

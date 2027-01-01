@@ -605,6 +605,36 @@ let observerTests =
             expectCompleted outcome
         }
 
+        testAsync "a knowledge base observer nested in one passed by hand does not take the announcement" {
+            let storage = InMemoryBlobStorage() :> IBlobStorage
+
+            let nested =
+                KnowledgeBase.Server.makeIngestionStatusObserver storage None Logger.silent
+
+            let reported = ConcurrentQueue<string>()
+
+            let chained =
+                { new IIngestionStatusObserver with
+                    member _.OnChunkIndexed job = async {
+                        do! nested.OnChunkIndexed job
+                        reported.Enqueue job.ChunkId
+                    }
+
+                    member _.OnChunkFailed(job, error) = nested.OnChunkFailed(job, error)
+                }
+
+            let channel = CapturingChannel()
+
+            use sp =
+                ragAppWith (RagOptions.withIngestionObserver chained)
+                |> withKnowledgeBase
+                |> provide storage channel
+
+            let! outcome = uploadThrough sp storage (BlobKnowledgeCatalogStore.forStorage storage) channel
+            expectCompleted outcome
+            Expect.isNonEmpty reported "the observer passed is called beside the composed one"
+        }
+
         testAsync "a knowledge base observer also passed by hand leaves one: the composed one" {
             // What a root can build by hand under encryption: an observer over
             // the store it was given, which is not the one documents are in,
