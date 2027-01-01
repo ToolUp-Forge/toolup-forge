@@ -146,9 +146,13 @@ type private RecordingBlobStorage(inner: BlobStorage.IBlobStorage) =
             else
                 inner.Download(container, blobName)
 
-        member _.Delete(container, blobName) =
+        member this.Delete(container, blobName) =
             record "delete" blobName
-            inner.Delete(container, blobName)
+
+            if this.Fails "delete" blobName then
+                async.Return(Error "simulated storage delete failure")
+            else
+                inner.Delete(container, blobName)
 
         member _.List(container, prefix) =
             record "list" prefix
@@ -655,6 +659,31 @@ let tests =
             Expect.isError saved "the save is refused"
             let! stored = creds.Exists record.CredentialId
             Expect.isFalse stored "and nothing is stored that a lookup by user would miss"
+        }
+
+        testCaseAsync "a revocation that leaves its index entry behind says so, and the passkey is gone"
+        <| async {
+            let blobs = RecordingBlobStorage(blobStore ())
+            let creds = PasskeyCredentialStore blobs
+            let record = passkeyOf "alice" "alice-key"
+            do! saveAll creds [ record ]
+            let! _ = creds.ListByUserId "alice"
+
+            blobs.Fails <-
+                fun verb name ->
+                    verb = "delete"
+                    && not (name.StartsWith(PasskeyConfig.CredentialBlobPrefix, StringComparison.Ordinal))
+
+            match! creds.Remove record.CredentialId with
+            | Ok() -> failtest "the entry left behind was not reported"
+            | Error e -> Expect.stringContains e record.CredentialId "the error names the entry to delete"
+
+            let! exists = creds.Exists record.CredentialId
+            Expect.isFalse exists "the passkey is revoked"
+            let! left = creds.ListByUserId "alice"
+            Expect.isEmpty left "and the entry left behind lists nothing"
+            let! again = creds.Remove record.CredentialId
+            Expect.isOk again "a retry has nothing left to revoke"
         }
 
         testCaseAsync "an indexed passkey the store cannot read is a failure, not an unenrolled user"

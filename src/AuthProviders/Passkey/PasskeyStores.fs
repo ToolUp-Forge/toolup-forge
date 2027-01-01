@@ -202,9 +202,11 @@ type PasskeyCredentialStore(blobs: IBlobStorage) =
         return records, reads |> Array.forall Result.isOk
     }
 
+    let indexEntry (record: PasskeyCredentialRecord) =
+        userPrefix record.UserId.Value + record.CredentialId + ".json"
+
     let index (record: PasskeyCredentialRecord) : Async<Result<unit, string>> = async {
-        let entry = userPrefix record.UserId.Value + record.CredentialId + ".json"
-        let! written = blobs.Upload(container, entry, "{}"B)
+        let! written = blobs.Upload(container, indexEntry record, "{}"B)
         return written |> Result.map ignore
     }
 
@@ -217,7 +219,7 @@ type PasskeyCredentialStore(blobs: IBlobStorage) =
         let! written = Async.Parallel(records |> List.map index, maxDegreeOfParallelism = 16)
 
         if readAll && written |> Array.forall Result.isOk then
-            let! _ = blobs.Upload(container, userIndexCompleteBlob, "{}"B)
+            let! _ = blobs.Upload(container, userIndexCompleteBlob, "{}"B) // best-effort-write: unmarked, the next lookup indexes the store again
             ()
 
         return records
@@ -285,9 +287,9 @@ type PasskeyCredentialStore(blobs: IBlobStorage) =
         return candidates |> List.filter (fun r -> r.UserId = UserId userId)
     }
 
-    /// Delete a credential (idempotent), then its index entry. An entry the
-    /// store would not delete is not a failed revocation: the credential is
-    /// gone, and a lookup skips an entry that names none.
+    /// Delete a credential (idempotent), then its index entry. When only the
+    /// entry could not be deleted the `Error` names it: the credential is gone
+    /// and the entry left behind is skipped by every lookup.
     member this.Remove(credentialIdB64Url: string) : Async<Result<unit, string>> = async {
         let! stored = this.TryGet credentialIdB64Url
 
@@ -295,10 +297,16 @@ type PasskeyCredentialStore(blobs: IBlobStorage) =
         | Error e -> return Error e
         | Ok() ->
             match stored with
-            | Some record ->
-                let! _ = blobs.Delete(container, userPrefix record.UserId.Value + credentialIdB64Url + ".json")
-                return Ok()
             | None -> return Ok()
+            | Some record ->
+                let entry = indexEntry record
+
+                match! blobs.Delete(container, entry) with
+                | Ok() -> return Ok()
+                | Error e ->
+                    return
+                        Error
+                            $"the passkey is revoked, but its index entry {container}/{entry} could not be deleted: {e}"
     }
 
     /// Write `blobName` only if it does not exist yet. Exactly one of any
