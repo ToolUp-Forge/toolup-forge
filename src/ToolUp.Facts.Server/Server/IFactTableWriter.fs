@@ -6407,24 +6407,24 @@ module internal CommitUnit =
         (logger: ILogger)
         (flush: Pending<'T> -> ResolvedScope -> Async<unit>)
         : unit -> Pending<'T> option =
-        let stateKey = obj ()
+        let stateKey = RequestItems.createUnique<Pending<'T>> ()
 
         fun () ->
             let create () =
                 let pending = Pending<'T>()
                 pending, flush pending
 
-            match ToolUp.Platform.Jobs.DeliveryCompleted.tryDeliveryState stateKey logger create with
+            match ToolUp.Platform.Jobs.DeliveryCompleted.tryDeliveryState stateKey.RawKey logger create with
             | Some pending -> Some pending
             | None ->
                 match httpContext accessor with
                 | None -> None
                 | Some ctx ->
-                    match ctx.Items.TryGetValue stateKey with
-                    | true, (:? Pending<'T> as pending) -> Some pending
-                    | _ ->
+                    match RequestItems.tryGet ctx stateKey with
+                    | Some pending -> Some pending
+                    | None ->
                         let pending = Pending<'T>()
-                        ctx.Items[stateKey] <- box pending
+                        RequestItems.set ctx stateKey pending
 
                         ctx.Response.OnCompleted(fun () ->
                             Async.StartAsTask(

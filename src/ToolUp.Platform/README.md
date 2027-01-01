@@ -274,7 +274,7 @@ Register handler prefixes via `ServerApp.withPeerRoutePrefix "/api/peer/echo"`. 
 1. Reads `X-Peer-Name` to identify the caller (e.g. `"buyer-a"`).
 2. Resolves the expected token from `ISecretStore.GetSecret("_platform", $"peers/{peerName}/bearer")`.
 3. Compares it constant-time against the request's `Authorization: Bearer <token>` header via `CryptographicOperations.FixedTimeEquals`.
-4. On match: stamps `HttpContext.Items["PeerName"]` so handlers can partition state per caller, then lets the request continue. The bearer IS the authentication — peer routes are exempt from `AuthEnforcementMiddleware`'s user-auth check.
+4. On match: stamps the authenticated peer name via `RequestItems.set ctx PeerBearerAuthMiddleware.PeerNameKey peerName` (underlying `HttpContext.Items` key `PeerRouteRegistry.PeerNameItemsKey` = `"PeerName"`) so handlers can read it with `RequestItems.tryGet ctx PeerBearerAuthMiddleware.PeerNameKey` and partition state per caller, then lets the request continue. The bearer IS the authentication — peer routes are exempt from `AuthEnforcementMiddleware`'s user-auth check.
 5. On mismatch (missing header, missing secret, wrong token, missing `X-Peer-Name`): returns 401 before the handler runs.
 
 Audit emission: `PeerCallAccepted` / `PeerCallRejected` events land in `IEventStore` under `SourceModule = "_platform.peer.bearer"` with `PeerName` on every payload — load-bearing for the FederatedCHAID prototype's 1-N concurrency partitioning. The `PeerBearerConfigValidator` warns at startup when peer prefixes are registered but no peer secrets are seeded (typical "stand up the routes first, seed secrets later" gap).
@@ -334,7 +334,7 @@ The `_platform` key carries deployment-wide display defaults (currency, date for
 
 **Enforcement (shipped):**
 - `ServerModule.withGuardedApi api` wraps a module's ToolUp.Remoting routes with a `canAccessModule moduleName` check before dispatch (the standalone `makePermissionGuardedApi` entry point was removed in Phase 815). Denials raise `UnauthorizedAccessException` which a custom error handler translates to HTTP 403.
-- `ScopeResolutionMiddleware` loads the user's effective permissions from `IPermissionStore` on every team-scoped request and stashes them in `HttpContext.Items` for the `AccessContext` DI factory to pick up.
+- `ScopeResolutionMiddleware` loads the user's effective permissions from `IPermissionStore` on every team-scoped request and stamps the resolved `AccessContext` (`AccessContext.stamp ctx.Items`) for `AccessContext.ofItems ctx.Items` and the `AccessContext` DI factory to pick up. Per-request server values use typed `RequestItemKey<'T>` keys via `RequestItems.set` / `RequestItems.tryGet`.
 - Client shell calls `AccessibilityApi.GetAccessibleModules` on startup to filter the sidebar to modules the user can actually use. Not a security boundary — the per-route guard is the actual enforcement.
 
 **Permission store** (`IPermissionStore` + `PermissionStore` blob-backed default): one JSON document per team at `_platform/permissions/{teamId}.json`. Each document holds team-wide `Defaults` (per-module permission lists applied to any member without an explicit override) plus per-member overrides. `GetEffectivePermissions(userId, teamId)` merges these.

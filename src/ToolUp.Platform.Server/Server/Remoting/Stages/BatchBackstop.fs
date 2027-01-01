@@ -1,6 +1,7 @@
 namespace ToolUp.Remoting.Server.Stages
 
 open System.Threading.Tasks
+open ToolUp.Platform
 open ToolUp.Remoting.Server
 
 /// The batch route's wire constants: the `error` code of a refusal and the
@@ -8,6 +9,8 @@ open ToolUp.Remoting.Server
 module internal BatchElement =
     [<Literal>]
     let ItemsKey = "ToolUp.Remoting.BatchElement"
+
+    let Key: RequestItemKey<bool> = RequestItems.create<bool> ItemsKey
 
     [<Literal>]
     let RefusalCode = "remoting_batch_refused"
@@ -47,7 +50,10 @@ module internal BatchBackstop =
 
     let stage: Stage =
         fun mount ctx ->
-            if ctx.Http.Items.ContainsKey BatchElement.ItemsKey && unbatchable ctx.Target then
+            if
+                (RequestItems.tryGet ctx.Http BatchElement.Key |> Option.defaultValue false)
+                && unbatchable ctx.Target
+            then
                 let payload =
                     box {|
                         error = BatchElement.RefusalCode
@@ -119,6 +125,7 @@ module RemotingBatch =
     open Microsoft.AspNetCore.Http.Features
     open Microsoft.AspNetCore.Http.Features.Authentication
     open Microsoft.Extensions.DependencyInjection
+    open ToolUp.Platform
 
     [<Literal>]
     let DefaultRoute = "/api/_batch"
@@ -342,12 +349,8 @@ module RemotingBatch =
 
         // Upstream stamps (request id, resolved share token, …) carry over;
         // what the element's own pipeline stamps stays with the element.
-        let items = Dictionary<obj, obj>()
-
-        for KeyValue(key, value) in parent.Items do
-            items.[key] <- value
-
-        items.[box ElementItemsKey] <- box true
+        let items = Dictionary<obj, obj>(parent.Items)
+        RequestItems.setIn items BatchElement.Key true
         features.Set<IItemsFeature>(ItemsFeature(Items = items))
         features.Set<IHttpAuthenticationFeature>(HttpAuthenticationFeature(User = parent.User))
         features.Set<IQueryFeature>(QueryFeature(features))

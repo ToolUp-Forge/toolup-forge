@@ -2,6 +2,7 @@ namespace ToolUp.Platform.Infra
 
 open System
 open Microsoft.AspNetCore.Http
+open ToolUp.Platform
 
 // ─── The route class — one classification per request ────────────────
 //
@@ -96,15 +97,15 @@ module RouteClassifier =
     [<Literal>]
     let ItemsKey = "ToolUp.RouteClass"
 
+    let private itemsKey = RequestItems.create<RouteClass> ItemsKey
+
     /// Stamp `routeClass` on a request's items.
     let stamp (items: Collections.Generic.IDictionary<obj, obj>) (routeClass: RouteClass) : unit =
-        items[box ItemsKey] <- box routeClass
+        RequestItems.setIn items itemsKey routeClass
 
     /// The class stamped on a request's items, or `None`.
     let ofItems (items: Collections.Generic.IDictionary<obj, obj>) : RouteClass option =
-        match items.TryGetValue(box ItemsKey) with
-        | true, (:? RouteClass as routeClass) -> Some routeClass
-        | _ -> None
+        RequestItems.tryGetFrom items itemsKey
 
     /// The request's class: the stamp, or — for a request that did not pass
     /// `RequestIdMiddleware` (a middleware driven on its own, a host that

@@ -83,6 +83,10 @@ open ToolUp.Platform.Config
 [<Literal>]
 let CurrentSessionItemsKey = "ToolUp.SessionId"
 
+/// Typed request-item key for the request's derived session id.
+let CurrentSessionKey: RequestItemKey<string> =
+    RequestItems.create<string> CurrentSessionItemsKey
+
 /// What the last check concluded about a session.
 type private Verdict =
     | Active
@@ -169,7 +173,7 @@ type SessionRevocationMiddleware(next: RequestDelegate, config: ServerConfig) =
                 // to record.
                 do! next.Invoke ctx
             | Some(subject, scope, sessionId), Some registry ->
-                ctx.Items[CurrentSessionItemsKey] <- box sessionId
+                RequestItems.set ctx CurrentSessionKey sessionId
 
                 let cache = serviceOf<IMemoryCache> ctx
                 let key = cacheKey scope.ScopeId sessionId

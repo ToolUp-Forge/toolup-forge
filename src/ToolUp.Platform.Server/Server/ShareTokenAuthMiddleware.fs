@@ -47,6 +47,10 @@ open ToolUp.Platform.Config
 [<Literal>]
 let ShareTokenClaimItemsKey = "ToolUp.ShareTokenClaim"
 
+/// Typed request-item key for the validated `ShareTokenClaim`.
+let ShareTokenClaimKey: RequestItemKey<ShareTokenClaim> =
+    RequestItems.create<ShareTokenClaim> ShareTokenClaimItemsKey
+
 [<Literal>]
 let QueryParamName = "token"
 
@@ -241,14 +245,14 @@ type ShareTokenAuthMiddleware(next: RequestDelegate) =
 
                         match limiterGate with
                         | None ->
-                            ctx.Items[ShareTokenClaimItemsKey] <- box claim
+                            RequestItems.set ctx ShareTokenClaimKey claim
                             do! next.Invoke(ctx)
                         | Some(limiter, rate) ->
                             let! admission = limiter.Admit(claim.ScopeId, claim.TokenId, rate)
 
                             match admission with
                             | Ok() ->
-                                ctx.Items[ShareTokenClaimItemsKey] <- box claim
+                                RequestItems.set ctx ShareTokenClaimKey claim
                                 do! next.Invoke(ctx)
                             | Error ShareTokenError.RateLimited ->
                                 let code, description = classifyError ShareTokenError.RateLimited
