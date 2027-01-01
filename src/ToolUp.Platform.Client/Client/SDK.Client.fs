@@ -1783,10 +1783,14 @@ module Client =
                 []
 
             | PlatformInfoLoaded info ->
-                // Phase 1046 — arm (or disarm) the session-epoch reads on
-                // the server's own mount decision, then issue the file-API
-                // boot loads only where the API exists.
-                SessionEpoch.setFileApiMounted info.FileManagementMounted
+                // Arm (or disarm) the session-epoch reads on the server's
+                // own mount decision through an effect step ordered before
+                // the file-API boot loads it gates, so `update` stays pure.
+                let epochStep =
+                    RemoteEffect.signal
+                        ("SessionEpoch.setFileApiMounted " + string info.FileManagementMounted)
+                        (fun () -> SessionEpoch.setFileApiMounted info.FileManagementMounted)
+                    |> Do
 
                 let fileLoads =
                     if loadsDataSnapshotOnBoot (dataManagerModuleId _config) info then
@@ -1799,12 +1803,12 @@ module Client =
                             // routes to `BootLoadFailed` and
                             // `PrefetchedProcessedData` stays empty).
                             bootLoads.DataSnapshot
-                            // Phase 6p — seed the session epoch alongside the
-                            // snapshot it describes. A first read can never
-                            // report a reset (there is no prior epoch to differ
-                            // from), so this only establishes the baseline the
-                            // later checks compare against. Failure is swallowed
-                            // inside `SessionEpoch.check`.
+                            // Seed the session epoch alongside the snapshot it
+                            // describes. A first read can never report a reset
+                            // (there is no prior epoch to differ from), so this
+                            // only establishes the baseline the later checks
+                            // compare against. Failure is swallowed inside
+                            // `SessionEpoch.check`.
                             [
                                 Do(
                                     RemoteEffect.signal "SessionEpoch.prime" (fun () ->
@@ -1837,7 +1841,7 @@ module Client =
                         PresenceMount.setServerPresence presenceAnswer)
                     |> Do
 
-                model, List.concat fileLoads @ [ streamStep; presenceStep ]
+                model, epochStep :: List.concat fileLoads @ [ streamStep; presenceStep ]
 
             // Phase 567 — the two-surface area switcher fires through the
             // same onSelect as modules; its reserved ids flip the rendered

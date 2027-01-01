@@ -142,11 +142,13 @@ module HostCapabilityRegistry =
             Scope = args |> Map.tryFind TargetScopeArg |> Option.orElseWith (fun () -> ctx.TeamId)
         }
 
-    // Phase 773 — the installed boundary resolver. Module-level mutable
-    // state, on the `EgressEnforcement.install` precedent: the registry is
-    // built where no request context exists, so the context that decides
-    // whether a boundary is in force has to be consulted per call rather
-    // than captured. Nothing installed resolves to no boundary (GP 11).
+    // The installed boundary resolver. Module-level mutable state, on the
+    // `EgressEnforcement.install` precedent: the registry is built where no
+    // request context exists, so the context that decides whether a boundary
+    // is in force has to be consulted per call rather than captured. Nothing
+    // installed resolves to no boundary (GP 11).
+    // (a) — compose-time process-lifetime boundary hook installed via
+    // installBoundary, no Expecto reset hazard.
     let mutable private boundaryResolver: unit -> HostCapabilityBoundary option =
         fun () -> None
 

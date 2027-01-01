@@ -195,6 +195,7 @@ module ProfileSnapshot =
 // singleton in fact. Written once during startup, read-only thereafter;
 // `clear` exists for tests, which must be able to return the process to
 // the no-manifest state.
+// (a) — startup process-lifetime manifest snapshot; config tests reset via ConfigResolution.clear.
 let mutable private installedManifest: ManifestSnapshot option = None
 
 /// True once a manifest has been installed in this process.
@@ -211,6 +212,7 @@ let install (manifest: ManifestSnapshot) : unit = installedManifest <- Some mani
 
 // The selected profile, held the same way and for the same reason as the
 // manifest above it. Written once during startup, read-only thereafter.
+// (a) — startup process-lifetime profile snapshot; config tests reset via ConfigResolution.clear.
 let mutable private installedProfile: ProfileSnapshot option = None
 
 /// True once a profile has been selected and installed in this process.
@@ -233,6 +235,7 @@ let clearProfile () : unit = installedProfile <- None
 // `--print-config`) withholds each setting whose value is outside its
 // rule, so the composition root reads it as unset and reaches the check,
 // which reports the value; a start that is not a check refuses it instead.
+// (a) — startup process-lifetime withheld-keys set; config tests reset via ConfigResolution.clear.
 let mutable private withheldNames: Set<string> = Set.empty
 
 /// Withhold `names` from every reader: each resolves as unset, whatever

@@ -55,8 +55,17 @@ let private log = Logger.forCategory "client.session-epoch"
 let private fileApi: FileManagementApi =
     Api.makeProxy<FileManagementApi> (customOptions = UserSession.withRequestHeaders)
 
+// Sanctioned per-tab session-epoch state:
+// - Holds: `sessionInfoSource` (the armed `GetSessionInfo` thunk or `None` when
+//   disarmed), `cachedEpoch` (the last observed server session-store epoch), and
+//   `listeners` (reset subscribers).
+// - Written by: `setFileApiMounted` / `useSessionInfoSource`, `check` / `reset`,
+//   and `subscribe` (invoked from shell effect steps and subscriptions).
+// - Why per-tab and not per-model: one browser tab talks to one server session
+//   store shared across the shell and every Data Manager module.
+
 /// Where the epoch is read from: `fileApi.GetSessionInfo` once the server
-/// has advertised the file API as mounted, `None` otherwise (Phase 1046).
+/// has advertised the file API as mounted, `None` otherwise.
 let mutable private sessionInfoSource: (unit -> Async<SessionStoreInfo>) option =
     None
 
@@ -91,11 +100,10 @@ let current () : Guid option = cachedEpoch
 /// on the other side of it is the same store.
 let reset () : unit = cachedEpoch <- None
 
-/// Phase 1046 — arm or disarm the epoch reads on the server's own
-/// advertisement of whether `FileManagementApi` is mounted
-/// (`PlatformInfo.FileManagementMounted`). Disarming also drops the cached
-/// epoch: an epoch read from a store the deployment no longer exposes is
-/// nothing a later check may compare against.
+/// Arm or disarm the epoch reads on the server's own advertisement of whether
+/// `FileManagementApi` is mounted (`PlatformInfo.FileManagementMounted`).
+/// Disarming also drops the cached epoch: an epoch read from a store the
+/// deployment no longer exposes is nothing a later check may compare against.
 let setFileApiMounted (mounted: bool) : unit =
     if mounted then
         useSessionInfoSource (Some(fun () -> fileApi.GetSessionInfo()))

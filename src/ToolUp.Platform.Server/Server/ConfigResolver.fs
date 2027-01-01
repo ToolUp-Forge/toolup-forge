@@ -371,6 +371,7 @@ let load (contentRoot: string) : Result<ManifestLoad option, string> =
 // attempt AND after an attempt that found no file — and the difference
 // matters: "nobody looked yet" is a wiring defect worth warning about,
 // while "looked and found nothing" is the ordinary state.
+// (a) — startup one-shot discovery flag; config tests reset via ConfigResolver.reset.
 let mutable private attempted = false
 
 /// True once discovery has run in this process, whatever it found.
@@ -457,6 +458,7 @@ module DocumentOutput =
         || (hasFlag DescribeFlag argv && not (hasFlag DescribeOutFlag argv))
 
     let private gate = obj ()
+    // (a) — startup process-lifetime document stream writer; tests reset via StartOutput.reset.
     let mutable private document: TextWriter option = None
 
     /// Route the process's streams for `argv`, once: under a document check
@@ -524,6 +526,7 @@ module StartRefusal =
         | other -> messageOf other.InnerException
 
     let private gate = obj ()
+    // (a) — startup one-shot refusal-handler arm latch, no Expecto reset hazard.
     let mutable private armed = false
 
     /// Arm the ending, once per process: an exception that is a refusal

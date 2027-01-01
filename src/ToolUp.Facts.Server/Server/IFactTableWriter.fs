@@ -2440,6 +2440,8 @@ module internal FactTableRunObservation =
     /// logger. The fallback runs inside a decorator's forwarding, below any
     /// composed logger, and "once a process" is a process-wide fact, so the
     /// sink is process-wide too. Mutable only so a test can read the warning.
+    // (a) — process-lifetime warn-once fallback sink; tests that replace it
+    // restore it, no Expecto reset hazard.
     let mutable warn: string -> unit =
         (ToolUp.Platform.Config.ConsoleLogger.ConsoleLogger() :> ILogger).Warn
 

@@ -635,6 +635,9 @@ ToolUp.Platform.Config.TeamManagement (class)
 ToolUp.Platform.Config.TeamManagement+ActiveTeamPolicy (class)
 ToolUp.Platform.Config.TeamManagement+ActiveTeamPolicy.ensureActiveTeam(ToolUp.Platform.Config.TeamManagement+ITeamStore, ToolUp.Platform.UserId, ToolUp.Platform.TeamId) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]
 ToolUp.Platform.Config.TeamManagement+ActiveTeamPolicy.errorReporter : Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Core.FSharpFunc`2[System.Exception, Microsoft.FSharp.Core.Unit]] { get; set }
+ToolUp.Platform.Config.TeamManagement+ActiveTeamPolicy.errorReporter : Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Core.FSharpFunc`2[System.Exception, Microsoft.FSharp.Core.Unit]] { get; set }  (obsolete)
+ToolUp.Platform.Config.TeamManagement+ActiveTeamPolicy.reportError(System.String, System.Exception) : System.Void
+ToolUp.Platform.Config.TeamManagement+ActiveTeamPolicy.setErrorReporter(Microsoft.FSharp.Core.FSharpFunc`2[System.String, Microsoft.FSharp.Core.FSharpFunc`2[System.Exception, Microsoft.FSharp.Core.Unit]]) : System.Void
 ToolUp.Platform.Config.TeamManagement+ITeamStore (interface)
 ToolUp.Platform.Config.TeamManagement+ITeamStore.AddMember(ToolUp.Platform.TeamId, ToolUp.Platform.UserId, ToolUp.Platform.TeamRole) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, System.String]]
 ToolUp.Platform.Config.TeamManagement+ITeamStore.ChangeMemberRole(ToolUp.Platform.TeamId, ToolUp.Platform.UserId, ToolUp.Platform.TeamRole) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, System.String]]

@@ -1858,6 +1858,133 @@ let private requestItemsTests =
         }
     ]
 
+// ─── Module-level mutable state gates (client allow-list + server (a)/(b)) ──
+
+let private mutableStateTests =
+    testList "Module-level mutable state fitness (client allow-list + server (a)/(b))" [
+        test "live client tree has zero unlisted module-level mutables or global collections" {
+            let root = repoRoot ()
+            let files = clientMutableFiles ()
+            Expect.isGreaterThan files.Length 30 "client sweep found too few files — the walk is broken"
+
+            let sources =
+                files |> List.map (fun rel -> rel, File.ReadAllText(Path.Combine(root, rel)))
+
+            let findings = clientMutableFindings clientMutableAllowList sources
+
+            Expect.isEmpty findings (sprintf "client module-level mutable findings:\n%s" (String.concat "\n" findings))
+        }
+
+        test "planted client module-level mutable and global collection are caught, and local mutables are ignored" {
+            let planted =
+                String.concat "\n" [
+                    "module ToolUp.Platform.PlantedClient"
+                    "open System.Collections.Generic"
+                    "let mutable private unlistedFlag = false"
+                    "let private unlistedTable = Dictionary<string, int>()"
+                    "let compute () ="
+                    "    let mutable localCounter = 0"
+                    "    localCounter <- localCounter + 1"
+                    "    localCounter"
+                ]
+
+            let findings =
+                clientMutableFindings [] [ "src/ToolUp.Platform.Client/Client/PlantedClient.fs", planted ]
+
+            Expect.equal findings.Length 2 "both the unlisted let mutable and the unlisted Dictionary are flagged"
+            Expect.isTrue (findings[0].Contains "unlistedFlag") "names the unlisted let mutable"
+            Expect.isTrue (findings[1].Contains "unlistedTable") "names the unlisted global collection"
+        }
+
+        test "stale client allow-list entry is caught" {
+            let clean = "module ToolUp.Platform.CleanClient\nlet x = 1\n"
+
+            let findings =
+                clientMutableFindings [
+                    {
+                        File = "src/ToolUp.Platform.Client/Client/CleanClient.fs"
+                        Name = "removedFlag"
+                    }
+                ] [ "src/ToolUp.Platform.Client/Client/CleanClient.fs", clean ]
+
+            Expect.equal findings.Length 1 "stale allow-list entry fails"
+            Expect.isTrue (findings[0].Contains "removedFlag") "names the stale allow-list entry"
+        }
+
+        test "live server tree enforces (a) comment or (b) CacheReset registration on every module-level let mutable" {
+            let root = repoRoot ()
+            let files = serverMutableFiles ()
+            Expect.isGreaterThan files.Length 100 "server sweep found too few files — the walk is broken"
+
+            let cacheResetSource =
+                File.ReadAllText(Path.Combine(root, "src/ToolUp.Platform.Tests/Support/CacheReset.fs"))
+
+            let sources =
+                files |> List.map (fun rel -> rel, File.ReadAllText(Path.Combine(root, rel)))
+
+            let findings = serverMutableFindings cacheResetSource sources
+
+            Expect.isEmpty
+                findings
+                (sprintf "unclassified server module-level mutable findings:\n%s" (String.concat "\n" findings))
+        }
+
+        test "planted unclassified server mutable and unregistered (b) reset are caught" {
+            let cacheResetSource =
+                String.concat "\n" [
+                    "module ToolUp.Platform.Tests.Support.CacheReset"
+                    "let invalidateAll () = async {"
+                    "    ToolUp.Platform.Server.RegisteredCache.__internal_resetForTests ()"
+                    "}"
+                ]
+
+            let unclassified =
+                String.concat "\n" [
+                    "module ToolUp.Platform.Server.Unclassified"
+                    "let mutable private sneakyCache: string option = None"
+                    "let localOnly () ="
+                    "    let mutable i = 0"
+                    "    i"
+                ]
+
+            let unregisteredReset =
+                String.concat "\n" [
+                    "module ToolUp.Platform.Server.UnregisteredCache"
+                    "let mutable private cache: string option = None"
+                    "let internal __internal_resetForTests () = cache <- None"
+                ]
+
+            let validClassA =
+                String.concat "\n" [
+                    "module ToolUp.Platform.Server.ValidClassA"
+                    "// (a) — process-lifetime warn-once flag, no Expecto reset hazard"
+                    "let mutable private warned = false"
+                ]
+
+            let validClassB =
+                String.concat "\n" [
+                    "module ToolUp.Platform.Server.RegisteredCache"
+                    "let mutable private cache: string option = None"
+                    "let internal __internal_resetForTests () = cache <- None"
+                ]
+
+            let findings =
+                serverMutableFindings cacheResetSource [
+                    "src/ToolUp.Platform.Server/Server/Unclassified.fs", unclassified
+                    "src/ToolUp.Platform.Server/Server/UnregisteredCache.fs", unregisteredReset
+                    "src/ToolUp.Platform.Server/Server/ValidClassA.fs", validClassA
+                    "src/ToolUp.Platform.Server/Server/RegisteredCache.fs", validClassB
+                ]
+
+            Expect.equal findings.Length 2 "flags the unclassified mutable and the unregistered (b) module only"
+            Expect.isTrue (findings[0].Contains "sneakyCache") "names the unclassified server mutable"
+
+            Expect.isTrue
+                (findings[1].Contains "not registered in CacheReset.invalidateAll")
+                "names the missing CacheReset registration"
+        }
+    ]
+
 [<Tests>]
 let tests =
     testList "Phase 174 — architecture-fitness gate" [
@@ -1873,4 +2000,5 @@ let tests =
         viewSourceTests
         retiredSwitchTests
         requestItemsTests
+        mutableStateTests
     ]

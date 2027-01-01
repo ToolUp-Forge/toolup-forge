@@ -1141,3 +1141,402 @@ let requestItemsFindings (sources: (string * string) list) : string list = [
                         file
                         line
 ]
+
+// ─── Module-level mutable state gates (client allow-list + server (a)/(b)) ──
+
+/// Whether a module-level state site is a `let mutable` binding or a
+/// mutable global collection (Dictionary, HashSet, ResizeArray, List<T>, ref, etc.).
+type ModuleMutableKind =
+    | MutableBinding
+    | GlobalCollection
+
+/// One module-level mutable binding or global collection found in F# source.
+type ModuleMutableSite = {
+    File: string
+    Line: int
+    Name: string
+    Kind: ModuleMutableKind
+}
+
+/// One reviewed entry in the committed client-tier mutable-state allow-list.
+type ClientMutableAllowEntry = { File: string; Name: string }
+
+let private topModuleHeaderPattern =
+    Regex(@"^module\s+(?:rec\s+|internal\s+|private\s+)?([A-Za-z0-9_.]+)\s*$", RegexOptions.Compiled)
+
+let private nestedModuleHeaderPattern =
+    Regex(@"^module\s+(?:rec\s+|internal\s+|private\s+)?([A-Za-z0-9_.]+)\s*=\s*$", RegexOptions.Compiled)
+
+let private namespaceHeaderPattern =
+    Regex(@"^namespace\s+([A-Za-z0-9_.]+)\s*$", RegexOptions.Compiled)
+
+let private letMutablePattern =
+    Regex(@"^let\s+mutable\s+(?:private\s+|internal\s+)?([A-Za-z0-9_]+)\b", RegexOptions.Compiled)
+
+let private letGlobalCollectionPattern =
+    Regex(
+        @"^let\s+(?:private\s+|internal\s+)?([A-Za-z0-9_]+)\b[^=]*=\s*(?:new\s+)?(?:System\.Collections\.(?:Generic|Concurrent)\.)?(?:Dictionary|ConcurrentDictionary|HashSet|ResizeArray|List<|Queue<|Stack<|ConcurrentQueue|ConcurrentBag|ref\s)",
+        RegexOptions.Compiled
+    )
+
+let private scopeOpenerPattern =
+    Regex(@"^(?:let|type|and|do|exception)\b", RegexOptions.Compiled)
+
+let private classACommentPattern =
+    Regex(@"//.*\B\(a\)\B|//.*\(a\)", RegexOptions.Compiled)
+
+let private internalResetDeclPattern =
+    Regex(@"^let\s+(?:internal\s+)?__internal_resetForTests\b", RegexOptions.Compiled)
+
+let private cacheResetCallPattern =
+    Regex(@"([A-Za-z0-9_.]+)\.__internal_resetForTests\b", RegexOptions.Compiled)
+
+/// Scan F# source text for module-level `let mutable` bindings (and, when
+/// `includeGlobalCollections` is true, module-level mutable collections).
+/// Tracks module vs. function/type indentation scopes so local `let mutable`
+/// variables inside functions or class definitions are never flagged.
+let moduleMutableSites (includeGlobalCollections: bool) (file: string) (source: string) : ModuleMutableSite list = [
+    let lines = source.Split([| "\r\n"; "\n" |], StringSplitOptions.None)
+    let stack = System.Collections.Generic.List<bool * int>()
+    let mutable inBlockComment = false
+
+    for i = 0 to lines.Length - 1 do
+        let raw = lines[i]
+        let trimmed = raw.Trim()
+
+        if inBlockComment then
+            if trimmed.Contains "*)" then
+                inBlockComment <- false
+        elif
+            trimmed.StartsWith("(*", StringComparison.Ordinal)
+            && not (trimmed.Contains "*)")
+        then
+            inBlockComment <- true
+        elif
+            not (String.IsNullOrEmpty trimmed)
+            && not (trimmed.StartsWith("//", StringComparison.Ordinal))
+            && not (trimmed.StartsWith("#", StringComparison.Ordinal))
+        then
+            let indent = raw.Length - raw.TrimStart(' ').Length
+
+            if indent = 0 && namespaceHeaderPattern.IsMatch trimmed then
+                stack.Clear()
+            elif indent = 0 && topModuleHeaderPattern.IsMatch trimmed then
+                stack.Clear()
+                stack.Add(true, -1)
+            elif not (trimmed.StartsWith("[<", StringComparison.Ordinal)) then
+                while stack.Count > 0 && snd stack[stack.Count - 1] >= indent do
+                    stack.RemoveAt(stack.Count - 1)
+
+                let atModule = stack.Count > 0 && fst stack[stack.Count - 1]
+
+                if (atModule || stack.Count = 0) && nestedModuleHeaderPattern.IsMatch trimmed then
+                    stack.Add(true, indent)
+                elif atModule && not (trimmed.StartsWith("open ", StringComparison.Ordinal)) then
+                    let mutableMatch = letMutablePattern.Match trimmed
+
+                    if mutableMatch.Success then
+                        yield {
+                            File = file
+                            Line = i + 1
+                            Name = mutableMatch.Groups[1].Value
+                            Kind = MutableBinding
+                        }
+                    elif includeGlobalCollections then
+                        let collMatch = letGlobalCollectionPattern.Match trimmed
+
+                        if collMatch.Success then
+                            yield {
+                                File = file
+                                Line = i + 1
+                                Name = collMatch.Groups[1].Value
+                                Kind = GlobalCollection
+                            }
+
+                    if scopeOpenerPattern.IsMatch trimmed then
+                        stack.Add(false, indent)
+]
+
+let private isTestOrToolPath (rel: string) : bool =
+    rel.Contains ".Tests/"
+    || rel.Contains "/Tests/"
+    || rel.StartsWith("src/ToolUp.Platform.Build/", StringComparison.Ordinal)
+    || rel.StartsWith("src/ToolUp.Cli/", StringComparison.Ordinal)
+    || rel.StartsWith("src/ToolUp.Remoting.Generator/", StringComparison.Ordinal)
+    || rel.StartsWith("src/ToolUp.RAG.Benchmarks/", StringComparison.Ordinal)
+    || rel.StartsWith("src/ToolUp.Remoting.Benchmarks/", StringComparison.Ordinal)
+    || rel.StartsWith("src/ToolUp.Platform.Testing/", StringComparison.Ordinal)
+
+/// True for SDK client-tier `.fs` paths (Fable-compiled client projects,
+/// UI toolkit, Feliz wrappers, and browser auth clients).
+let isClientTierFile (rel: string) : bool =
+    rel.Contains ".Client/"
+    || rel.StartsWith("src/ToolUp.Platform.UI/", StringComparison.Ordinal)
+    || rel.StartsWith("src/Feliz.", StringComparison.Ordinal)
+    || rel.StartsWith("src/AuthProviders/OidcClient/", StringComparison.Ordinal)
+    || rel.StartsWith("src/AuthProviders/PasskeyClient/", StringComparison.Ordinal)
+    || rel.StartsWith("src/AuthProviders/GoogleIdentityClient/", StringComparison.Ordinal)
+    || rel.StartsWith("src/AuthProviders/ClerkUI/", StringComparison.Ordinal)
+    || (rel.StartsWith("src/DataSources/", StringComparison.Ordinal)
+        && rel.Contains "/Client/")
+
+/// Every client-tier SDK `.fs` file under `src/`, repo-relative.
+let clientMutableFiles () : string list =
+    let root = repoRoot ()
+
+    fsFilesUnder (Path.Combine(root, "src"))
+    |> List.map relative
+    |> List.filter (fun rel -> not (isTestOrToolPath rel) && isClientTierFile rel)
+
+/// Every server-tier (non-client, non-build, non-CLI, non-test) SDK `.fs`
+/// file under `src/`, repo-relative.
+let serverMutableFiles () : string list =
+    let root = repoRoot ()
+
+    fsFilesUnder (Path.Combine(root, "src"))
+    |> List.map relative
+    |> List.filter (fun rel -> not (isTestOrToolPath rel) && not (isClientTierFile rel))
+
+/// Committed allow-list of reviewed client-tier module-level mutables and
+/// global collections. Every addition or removal is a reviewed diff.
+let clientMutableAllowList: ClientMutableAllowEntry list =
+    let entry file name = { File = file; Name = name }
+
+    [
+        // AuthProviders/OidcClient
+        entry "src/AuthProviders/OidcClient/AuthTracer.fs" "current"
+        entry "src/AuthProviders/OidcClient/OidcClient.fs" "refreshTimer"
+        entry "src/AuthProviders/OidcClient/OidcClient.fs" "refreshInFlight"
+        entry "src/AuthProviders/OidcClient/OidcClient.fs" "detachWakeListeners"
+        entry "src/AuthProviders/OidcClient/OidcDiscovery.fs" "cache"
+        // Feliz.AgCharts
+        entry "src/Feliz.AgCharts/AgChart.fs" "chartsModulesRegistered"
+        entry "src/Feliz.AgCharts/AgChart.fs" "loadedChart"
+        entry "src/Feliz.AgCharts/AgChart.fs" "fills"
+        entry "src/Feliz.AgCharts/AgChart.fs" "strokes"
+        entry "src/Feliz.AgCharts/AgChart.fs" "accentColor"
+        entry "src/Feliz.AgCharts/AgChart.fs" "markerFill"
+        entry "src/Feliz.AgCharts/AgChart.fs" "markerStroke"
+        entry "src/Feliz.AgCharts/AgChart.fs" "fontFamily"
+        entry "src/Feliz.AgCharts/AgChart.fs" "themed"
+        entry "src/Feliz.AgCharts/AgChartRuntime.fs" "registered"
+        // Feliz.AgGrid + Enterprise
+        entry "src/Feliz.AgGrid.Enterprise/AgGridEnterprise.fs" "registered"
+        entry "src/Feliz.AgGrid/AgGrid.fs" "gridModulesRegistered"
+        entry "src/Feliz.AgGrid/AgGrid.fs" "configuredModules"
+        entry "src/Feliz.AgGrid/AgGrid.fs" "loadedGrid"
+        entry "src/Feliz.AgGrid/AgGrid.fs" "registry"
+        entry "src/Feliz.AgGrid/AgGridRuntime.fs" "registered"
+        // ToolUp.AI.Client
+        entry "src/ToolUp.AI.Client/Client/BlockRender.fs" "resolver"
+        entry "src/ToolUp.AI.Client/Client/BlockRender.fs" "pipelineResolver"
+        entry "src/ToolUp.AI.Client/Client/ChatStream.fs" "subscribers"
+        entry "src/ToolUp.AI.Client/Client/ChatStream.fs" "nextSubscriber"
+        entry "src/ToolUp.AI.Client/Client/ChatStream.fs" "connection"
+        entry "src/ToolUp.AI.Client/Client/ClientToolRuntime.fs" "registry"
+        entry "src/ToolUp.AI.Client/Client/ConsentDialog.fs" "pending"
+        entry "src/ToolUp.AI.Client/Client/ConsentDialog.fs" "listeners"
+        entry "src/ToolUp.AI.Client/Client/FastPathBridge.fs" "resolver"
+        entry "src/ToolUp.AI.Client/Client/PromptAccessoryBridge.fs" "accessory"
+        entry "src/ToolUp.AI.Client/Client/SSEClient.fs" "queryParamFallbackWarned"
+        entry "src/ToolUp.AI.Client/Client/SidePanelExtensions.fs" "streamingActions"
+        entry "src/ToolUp.AI.Client/Client/ToolApprovalDialog.fs" "pending"
+        entry "src/ToolUp.AI.Client/Client/ToolApprovalDialog.fs" "listeners"
+        // ToolUp.Platform.Client
+        entry "src/ToolUp.Platform.Client/Client/AdminTile.fs" "cached"
+        entry "src/ToolUp.Platform.Client/Client/AuthDiagnostics.fs" "current"
+        entry "src/ToolUp.Platform.Client/Client/AuthUIProvider.fs" "handlers"
+        entry "src/ToolUp.Platform.Client/Client/Bootstrap/MetadataHook.fs" "installed"
+        entry "src/ToolUp.Platform.Client/Client/Consent/ConsentBanner.fs" "commitSink"
+        entry "src/ToolUp.Platform.Client/Client/Consent/ConsentProvider.fs" "instance"
+        entry "src/ToolUp.Platform.Client/Client/CsrfClient.fs" "guardInstalled"
+        entry "src/ToolUp.Platform.Client/Client/DataSourceCredentialUI.fs" "handlers"
+        entry "src/ToolUp.Platform.Client/Client/FeatureFlags.fs" "warnedKeys"
+        entry "src/ToolUp.Platform.Client/Client/HomeWidget.fs" "cached"
+        entry "src/ToolUp.Platform.Client/Client/I18n.fs" "warnedKeys"
+        entry "src/ToolUp.Platform.Client/Client/ModuleEvents.fs" "listeners"
+        entry "src/ToolUp.Platform.Client/Client/ModuleStateObserver.fs" "observers"
+        entry "src/ToolUp.Platform.Client/Client/ModuleStateObserver.fs" "reports"
+        entry "src/ToolUp.Platform.Client/Client/NarrativeCommit.fs" "installed"
+        entry "src/ToolUp.Platform.Client/Client/NavigationRequest.fs" "listeners"
+        entry "src/ToolUp.Platform.Client/Client/NotificationClient.fs" "state"
+        entry "src/ToolUp.Platform.Client/Client/NotificationClient.fs" "openedHandlers"
+        entry "src/ToolUp.Platform.Client/Client/OriginalDocumentBridge.fs" "installed"
+        entry "src/ToolUp.Platform.Client/Client/PresenceMount.fs" "state"
+        entry "src/ToolUp.Platform.Client/Client/RegisteredModules.fs" "entries"
+        entry "src/ToolUp.Platform.Client/Client/RemoteEffect.fs" "interceptors"
+        entry "src/ToolUp.Platform.Client/Client/RemoteEffect.fs" "errorReporter"
+        entry "src/ToolUp.Platform.Client/Client/Remoting/Http.fs" "transport"
+        entry "src/ToolUp.Platform.Client/Client/Remoting/Proxy.fs" "registry"
+        entry "src/ToolUp.Platform.Client/Client/Remoting/Proxy.fs" "inFlight"
+        entry "src/ToolUp.Platform.Client/Client/Remoting/Proxy.fs" "cache"
+        entry "src/ToolUp.Platform.Client/Client/Remoting/Proxy.fs" "lastInvocation"
+        entry "src/ToolUp.Platform.Client/Client/Remoting/Proxy.fs" "batchRoute"
+        entry "src/ToolUp.Platform.Client/Client/Remoting/Proxy.fs" "maxElements"
+        entry "src/ToolUp.Platform.Client/Client/Remoting/Proxy.fs" "groups"
+        entry "src/ToolUp.Platform.Client/Client/Remoting/Proxy.fs" "groupOrder"
+        entry "src/ToolUp.Platform.Client/Client/Remoting/Proxy.fs" "flushScheduled"
+        entry "src/ToolUp.Platform.Client/Client/SDK.Client.fs" "shellDispatcher"
+        entry "src/ToolUp.Platform.Client/Client/SessionEpoch.fs" "sessionInfoSource"
+        entry "src/ToolUp.Platform.Client/Client/SessionEpoch.fs" "cachedEpoch"
+        entry "src/ToolUp.Platform.Client/Client/SessionEpoch.fs" "listeners"
+        entry "src/ToolUp.Platform.Client/Client/UI/CellProvenance.fs" "overlayEnabled"
+        entry "src/ToolUp.Platform.Client/Client/UI/CellProvenance.fs" "clickHandlers"
+        entry "src/ToolUp.Platform.Client/Client/UI/CellProvenance.fs" "nextClickHandlerId"
+        entry "src/ToolUp.Platform.Client/Client/UI/Toolkit/Layout.fs" "identityAction"
+        entry "src/ToolUp.Platform.Client/Client/UI/TreeLowering.fs" "loadRuntime"
+        entry "src/ToolUp.Platform.Client/Client/UI/TreeLoweringRuntime.fs" "islands"
+        entry "src/ToolUp.Platform.Client/Client/UI/TreeSurface.fs" "components"
+        entry "src/ToolUp.Platform.Client/Client/UserSession.fs" "session"
+        entry "src/ToolUp.Platform.Client/Client/UserSession.fs" "tokenState"
+        entry "src/ToolUp.Platform.Client/Components/AdSlot.fs" "sink"
+    ]
+
+/// Pure detector for client-tier module-level mutables and global collections.
+/// Flags every unlisted site and every stale allow-list entry. Empty is a pass.
+let clientMutableFindings (allowed: ClientMutableAllowEntry list) (sources: (string * string) list) : string list = [
+    let allowedSet = allowed |> List.map (fun e -> e.File, e.Name) |> Set.ofList
+    let found = ResizeArray<string * string>()
+
+    for file, source in sources do
+        for site in moduleMutableSites true file source do
+            found.Add(site.File, site.Name)
+
+            if not (allowedSet.Contains(site.File, site.Name)) then
+                let kindLabel =
+                    match site.Kind with
+                    | MutableBinding -> "module-level `let mutable`"
+                    | GlobalCollection -> "module-level global collection"
+
+                yield
+                    sprintf
+                        "%s:%d — unlisted client %s `%s`. Put state in the MVU model, or document why it is per-tab and add it to ArchitectureFitness.clientMutableAllowList."
+                        site.File
+                        site.Line
+                        kindLabel
+                        site.Name
+
+    let foundSet = Set.ofSeq found
+
+    for e in allowed do
+        if not (foundSet.Contains(e.File, e.Name)) then
+            yield sprintf "%s — stale clientMutableAllowList entry `%s` (no longer present). Remove it." e.File e.Name
+]
+
+/// True when `lines[lineIndex]` (0-based) carries an inline `// (a)` comment
+/// or sits directly under a contiguous comment/attribute/sibling-`let` block
+/// containing an explicit `// (a)` classification comment.
+let private hasClassAComment (lines: string[]) (lineIndex: int) : bool =
+    if lineIndex < 0 || lineIndex >= lines.Length then
+        false
+    elif classACommentPattern.IsMatch lines[lineIndex] then
+        true
+    else
+        let mutable i = lineIndex - 1
+        let mutable found = false
+        let mutable keepGoing = true
+
+        while i >= 0 && keepGoing do
+            let trimmed = lines[i].Trim()
+
+            if trimmed.StartsWith("//", StringComparison.Ordinal) then
+                if classACommentPattern.IsMatch trimmed then
+                    found <- true
+                    keepGoing <- false
+                else
+                    i <- i - 1
+            elif
+                trimmed.StartsWith("[<", StringComparison.Ordinal)
+                || trimmed.StartsWith("let ", StringComparison.Ordinal)
+            then
+                i <- i - 1
+            else
+                keepGoing <- false
+
+        found
+
+/// Module paths called as `<Module>.__internal_resetForTests` inside
+/// `CacheReset.fs` (ignoring commented lines).
+let cacheResetRegisteredModules (cacheResetSource: string) : Set<string> =
+    cacheResetSource.Split([| "\r\n"; "\n" |], StringSplitOptions.None)
+    |> Seq.filter (fun line -> not (isCommentLine line))
+    |> Seq.collect (fun line ->
+        cacheResetCallPattern.Matches line
+        |> Seq.cast<Match>
+        |> Seq.map (fun m -> m.Groups[1].Value))
+    |> Set.ofSeq
+
+/// Top-level or nested module full names declared in `source`.
+let private declaredModuleNames (source: string) : Set<string> =
+    let lines = source.Split([| "\r\n"; "\n" |], StringSplitOptions.None)
+    let mutable ns = ""
+    let names = ResizeArray<string>()
+
+    for line in lines do
+        let trimmed = line.Trim()
+        let nsMatch = namespaceHeaderPattern.Match trimmed
+
+        if nsMatch.Success then
+            ns <- nsMatch.Groups[1].Value
+        else
+            let topMatch = topModuleHeaderPattern.Match trimmed
+
+            if topMatch.Success then
+                names.Add topMatch.Groups[1].Value
+            else
+                let nestedMatch = nestedModuleHeaderPattern.Match trimmed
+
+                if nestedMatch.Success then
+                    let m = nestedMatch.Groups[1].Value
+
+                    if String.IsNullOrEmpty ns then
+                        names.Add m
+                    else
+                        names.Add(ns + "." + m)
+
+    Set.ofSeq names
+
+/// True when `source` declares a module-level `__internal_resetForTests` helper.
+let private hasInternalResetHelper (source: string) : bool =
+    source.Split([| "\r\n"; "\n" |], StringSplitOptions.None)
+    |> Array.exists (fun line -> internalResetDeclPattern.IsMatch(line.Trim()))
+
+/// Pure detector for the server-tier module-level mutable contract
+/// (`docs/platform/testing-conventions.md`): every server-tier module-level
+/// `let mutable` must either carry an explicit `// (a)` justification comment
+/// or belong to a module that exposes `__internal_resetForTests` registered in
+/// `CacheReset.invalidateAll`. Empty is a pass.
+let serverMutableFindings (cacheResetSource: string) (sources: (string * string) list) : string list = [
+    let registered = cacheResetRegisteredModules cacheResetSource
+
+    for file, source in sources do
+        let sites = moduleMutableSites false file source
+
+        if not (List.isEmpty sites) then
+            let lines = source.Split([| "\r\n"; "\n" |], StringSplitOptions.None)
+            let hasReset = hasInternalResetHelper source
+
+            let isRegistered =
+                hasReset
+                && (declaredModuleNames source
+                    |> Set.exists (fun modName ->
+                        registered.Contains modName
+                        || registered
+                           |> Set.exists (fun r -> r.EndsWith("." + modName, StringComparison.Ordinal))))
+
+            for site in sites do
+                if not (hasClassAComment lines (site.Line - 1)) && not isRegistered then
+                    let reason =
+                        if hasReset then
+                            "exposes __internal_resetForTests but is not registered in CacheReset.invalidateAll"
+                        else
+                            "carries neither a `// (a)` justification comment nor a `__internal_resetForTests` helper registered in CacheReset.invalidateAll"
+
+                    yield
+                        sprintf
+                            "%s:%d — unclassified server-tier module-level `let mutable %s`: %s (see docs/platform/testing-conventions.md)."
+                            site.File
+                            site.Line
+                            site.Name
+                            reason
+]

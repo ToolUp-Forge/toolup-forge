@@ -472,6 +472,87 @@ let tests =
                     NotificationClient.reset ())
         ]
 
+        testList "session epoch arming is a step ordered before file-API boot loads" [
+            let info (fileMounted: bool) : PlatformInfo = {
+                RequiresAuth = false
+                FileManagementMounted = fileMounted
+                NotificationsMounted = false
+                PresenceServed = None
+            }
+
+            let stepLabel (step: Step<Client.Msg, RemoteEffect<Client.Msg>>) : string =
+                match step with
+                | Do(Fire eff) -> eff.Site
+                | Do(Invoke call) -> call.Method
+                | Do(Await call) -> call.Method
+                | Do(Legacy eff) -> eff.Site
+                | Do(Child _) -> "Child"
+                | Then _ -> "Then"
+
+            testCase
+                "PlatformInfoLoaded does not mutate SessionEpoch inline and arms it before file-API loads"
+                (fun () ->
+                    let mutable calls = 0
+
+                    SessionEpoch.useSessionInfoSource (
+                        Some(fun () -> async {
+                            calls <- calls + 1
+
+                            return {
+                                Epoch = System.Guid.Empty
+                                FileCount = 0
+                            }
+                        })
+                    )
+
+                    try
+                        let _, steps = update [] (Client.PlatformInfoLoaded(info true)) (shellModel "m1" [])
+
+                        let labels = steps |> List.map stepLabel
+
+                        let armIdx =
+                            labels |> List.tryFindIndex (fun s -> s = "SessionEpoch.setFileApiMounted true")
+
+                        let primeIdx = labels |> List.tryFindIndex (fun s -> s = "SessionEpoch.prime")
+
+                        Expect.equal
+                            armIdx
+                            (Some 0)
+                            "SessionEpoch.setFileApiMounted is the first step in the returned list"
+
+                        Expect.isTrue
+                            primeIdx.IsSome
+                            "SessionEpoch.prime is emitted when FileManagementMounted is true"
+
+                        Expect.isTrue
+                            (armIdx.Value < primeIdx.Value)
+                            "setFileApiMounted is ordered before SessionEpoch.prime"
+
+                        Expect.isTrue
+                            (primeIdx.Value > 1)
+                            "DataSnapshot boot load sits between arming and SessionEpoch.prime"
+
+                        // Verify disarming does not run inline: before running steps,
+                        // our test source is still installed.
+                        let _, disarmSteps =
+                            update [] (Client.PlatformInfoLoaded(info false)) (shellModel "m1" [])
+
+                        Expect.equal
+                            (stepLabel disarmSteps.Head)
+                            "SessionEpoch.setFileApiMounted false"
+                            "disarming is also emitted as the leading signal step"
+
+                        // The test source is still intact until the disarm step runs.
+                        Async.StartImmediate(SessionEpoch.check () |> Async.Ignore)
+                        Expect.equal calls 1 "update did not clear sessionInfoSource inline"
+
+                        record disarmSteps |> ignore
+                        Async.StartImmediate(SessionEpoch.check () |> Async.Ignore)
+                        Expect.equal calls 1 "running the disarm step cleared sessionInfoSource"
+                    finally
+                        SessionEpoch.setFileApiMounted false)
+        ]
+
         testList "presence follows the server's answer" [
             let info (presence: bool option) : PlatformInfo = {
                 RequiresAuth = false

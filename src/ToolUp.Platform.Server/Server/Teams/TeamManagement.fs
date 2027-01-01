@@ -1,5 +1,9 @@
 module ToolUp.Platform.Config.TeamManagement
 
+// `ActiveTeamPolicy.setErrorReporter` and `reportError` delegate to the
+// deprecated `errorReporter` mutable for additive compatibility.
+#nowarn "44"
+
 open System
 open System.Collections.Concurrent
 open System.Text
@@ -926,9 +930,18 @@ module ActiveTeamPolicy =
     /// add), but a failure leaves a freshly-provisioned user in the
     /// no-active-team state where every `TenantScoped` route 401s
     /// `missing-tenant` — previously silent. The default emits one line
-    /// to stderr so the condition is diagnosable; override at composition
-    /// to route into structured logging. Mirrors
-    /// the client's `RemoteEffect.Interceptors.setErrorReporter`.
+    /// to stderr so the condition is diagnosable; prefer `setErrorReporter`
+    /// at composition to route into structured logging.
+    ///
+    /// Why a process-level hook is needed at all: `ensureActiveTeam` is a
+    /// standalone module helper called from `TeamApi`, invite acceptance,
+    /// and provisioning paths where no `ILogger` is threaded through the
+    /// signature. Kept as a deprecated public mutable for additive
+    /// compatibility; new callers use `setErrorReporter` and `reportError`.
+    // (a) — compose-time process-lifetime error-reporting hook, mirroring
+    // RemoteEffect.Interceptors.setErrorReporter; read only on best-effort
+    // SetActiveTeam failures, no Expecto reset hazard.
+    [<System.Obsolete("Use ActiveTeamPolicy.setErrorReporter at composition and ActiveTeamPolicy.reportError for reporting instead. Removed in 1.0.")>]
     let mutable errorReporter: string -> exn -> unit =
         fun userId ex ->
             try
@@ -938,6 +951,16 @@ module ActiveTeamPolicy =
                     ex.Message
             with _ ->
                 ()
+
+    /// Register the process-wide error reporter invoked when a best-effort
+    /// active-team pointer write fails. Call once at server composition to
+    /// route failures into structured logging; mirrors the client's
+    /// `RemoteEffect.Interceptors.setErrorReporter`.
+    let setErrorReporter (reporter: string -> exn -> unit) : unit = errorReporter <- reporter
+
+    /// Report a best-effort active-team pointer-write failure through the
+    /// configured error reporter.
+    let reportError (userId: string) (ex: exn) : unit = errorReporter userId ex
 
     /// Point `userId`'s active team at `teamId` iff no active team is
     /// currently set. Never re-points an existing selection — a user
@@ -957,12 +980,12 @@ module ActiveTeamPolicy =
             match current with
             | Some _ -> ()
             | None ->
-                // Phase 1059 — a refused write is reported like a thrown one,
+                // A refused write is reported like a thrown one,
                 // not discarded: the comment below relies on the report.
                 match! store.SetActiveTeam(userId, teamId) with
                 | Ok() -> ()
                 | Error e ->
-                    errorReporter
+                    reportError
                         userId.Value
                         (exn (sprintf "SetActiveTeam(%s, %s) refused: %s" userId.Value teamId.Value e))
         with ex ->
@@ -971,5 +994,5 @@ module ActiveTeamPolicy =
             // the SetActiveTeam route / onboarding surface from the
             // client), and a silent failure here is exactly the
             // "TenantScoped 401s and nobody knows why" trap.
-            errorReporter userId.Value ex
+            reportError userId.Value ex
     }

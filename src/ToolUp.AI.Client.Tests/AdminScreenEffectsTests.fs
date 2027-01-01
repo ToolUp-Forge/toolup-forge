@@ -100,6 +100,21 @@ let tests =
             let _, steps = AdminHome.update AdminHome.Refresh m0
             same steps [ expectCall "IHomeOverviewApi.GetOverview" () ] "one call")
 
+        testCase "AdminHome: OpenModule emits NavigationRequest.request as a step, not inline" (fun () ->
+            let seen = ResizeArray<string>()
+            let dispose = NavigationRequest.subscribe seen.Add
+
+            try
+                let m0, _ = AdminHome.init ()
+                let _, steps = AdminHome.update (AdminHome.OpenModule "audit") m0
+                Expect.equal seen.Count 0 "update does not call NavigationRequest.request inline"
+                same steps [ expectSignal "NavigationRequest.request audit" ] "one navigation signal step"
+
+                ToolUp.AI.Client.Tests.StepDriver.runSteps ignore steps
+                Expect.equal (List.ofSeq seen) [ "audit" ] "running the step requests navigation to the module"
+            finally
+                dispose ())
+
         testCase "AuditLogUI: applying filters queries the first page; an export downloads" (fun () ->
             let m0, _ = AuditLogUI.init ()
             let m1, _ = AuditLogUI.update (AuditLogUI.SetActor "sam") m0

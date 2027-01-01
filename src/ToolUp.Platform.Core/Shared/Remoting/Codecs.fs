@@ -163,6 +163,15 @@ module Codec =
 [<RequireQualifiedAccess>]
 module Codecs =
 
+    // Sanctioned process-wide codec registry:
+    // - Holds: registered JSON/MsgPack wire codecs keyed by `(Scope * TypeKey)`.
+    // - Written by: `registerErased` (called at startup/composition via `register`)
+    //   and `resetForTests` / `resetLegForTests` (test teardown).
+    // - Why process-wide and not per-request/per-model: remoting proxies and
+    //   generated dispatchers resolve wire codecs by CLR/Fable type without a
+    //   request or model context in hand.
+    // (a) — process-wide compose-time codec registry; codec tests restore via
+    // Codecs.resetForTests, no Expecto cross-suite reset hazard.
     let mutable private table: Map<Scope * string, ErasedCodec> = Map.empty
 
     /// The table's key for a wire type. One function rather than an expression

@@ -757,6 +757,15 @@ context or hook, which re-render their readers on their own). The shell's own sh
 arrives that way: `ProcessedData.forType`, feature flags, branding and the message catalog are React
 contexts, and a change to any of them re-renders the components that read it, boundary or not.
 
+**Module-level state is policed by the architecture-fitness suite.** Every module-level `let mutable`
+or global mutable collection in client-tier SDK code must be justified in the house form (what it
+holds, who writes it, and why it is per-tab rather than per-model) and listed in
+`ArchitectureFitness.clientMutableAllowList` (`src/ToolUp.Platform.Tests/Contracts/ArchitectureFitness.fs`),
+enforced by `ArchitectureFitnessTests.fs`. Server-tier module-level `let mutable` bindings are
+enforced in the same suite against the `(a)` / `(b)` contract in
+[`testing-conventions.md`](testing-conventions.md). Adding an unlisted client global or an
+unclassified server mutable fails the fitness check.
+
 **Which entry points render this way (since Phase 910).** Every SDK entry point that mounts the
 shell mounts it on a store: `Client.run`, `Bootstrap.Hydration.run` (its prerendered branch hydrates
 the server's tree from the store's first model, then re-renders by slice) and
