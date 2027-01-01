@@ -18,11 +18,13 @@ open ToolUp.Platform.Infra
 // ─── BlobFactStore ───────────────────────────────────────
 //
 // The default `IFactStore` — each fact is one immutable JSON blob at
-// `<scope>/_facts/{factId}.json`. Append-only and stateless between
-// calls (GP 12 rule 4): every read recomputes from the blobs, so the
-// store holds nothing in memory across invocations and is
-// **distributed-ready** (multiple replicas over one shared blob backend
-// converge, because the content-addressed id makes writes idempotent).
+// `<scope>/_facts/{factId}.json`. Append-only and **distributed-ready**:
+// the blobs are the only truth, the content-addressed id makes writes
+// idempotent, and replicas over one shared blob backend converge. What the
+// store holds in memory across calls is derived and never needed (GP 12
+// rule 4): the metric surface's parse cache, which answers only under a
+// census just listed, and a scope's last complete listing, which may be
+// behind another writer by at most `FactIndexListings.Bound`.
 //
 // Below the point-read index threshold every read scans the
 // blobs under the scope's `_facts/` prefix (O(n) downloads per query /
@@ -102,12 +104,13 @@ module internal BlobFanOut =
 // subject-and-metric entry is missing would answer a point read with a
 // fact short. One upload is either there or not.
 //
-// **The census decides whether the index may answer.** Every consulting
-// read lists `_facts/` (the census the enumeration takes anyway) and the
-// leaf set, and uses the index only when every fact in the census has a
-// leaf. Anything else — a failed leaf write, a fact written behind the
-// store's back, a scope that has just crossed the threshold, an index an
-// operator deleted — reads as "incomplete", and that read enumerates
+// **The census decides whether the index may answer.** A consulting read
+// lists `_facts/` (the census the enumeration takes anyway) and the leaf
+// set, or answers from the pair a point query listed moments before
+// (`FactIndexListings`), and uses the index only when every fact in the
+// census has a leaf. Anything else — a failed leaf write, a fact written
+// behind the store's back, a scope that has just crossed the threshold, an
+// index an operator deleted — reads as "incomplete", and that read enumerates
 // (the truth, always) and writes the missing leaves from the facts it
 // just read. So a failed index write costs one enumeration and never a
 // different answer, and the next read is indexed again. A leaf whose fact
@@ -335,6 +338,129 @@ type internal FactIndexState =
     /// order — the order the enumeration's stable sorts break ties by.
     | Complete of leaves: FactIndexLeaf list * census: Dictionary<string, int * string>
 
+/// What a reader takes before it lists a scope, and hands back with what it
+/// listed.
+type internal FactListingTicket = {
+    Scope: string
+    Generation: int64
+    Started: int64
+}
+
+/// One scope's census and leaves, as one pair of listings found them.
+type internal FactIndexListing = {
+    Leaves: FactIndexLeaf list
+    Census: Dictionary<string, int * string>
+    Started: int64
+}
+
+/// The last complete census and leaf set of each scope a point query has
+/// listed, so a run of queries over an unchanged scope lists once.
+///
+/// A leaf says nothing of its fact that changes while the fact is stored, and
+/// the fact itself is read from its blob, so a kept listing can be wrong in
+/// two ways only, and each has its own answer:
+///
+///   - **It lacks a fact written since.** A write through this store forgets
+///     the scope's listing before the write returns. A write by another
+///     store, in this process or another, is not seen here, so a listing
+///     serves no query that starts `Bound` or more after the listing began: a
+///     write is in every answer asked for `Bound` after it landed.
+///   - **It names a fact erased since.** The query still downloads every fact
+///     it returns, so an erased fact is never served. A missing blob also
+///     proves the listing out of date, and the query lists again: a fact
+///     another store re-keys is written before its old blob is deleted, so
+///     the new listing holds it.
+///
+/// A listing that overlaps a write may hold half of it. `Forget` moves the
+/// scope's generation, and a listing begun under an earlier generation is
+/// not kept.
+///
+/// Only the point query reads from here. Every other read lists for itself: a
+/// write must see the lineage heads as they are, and concurrent surface
+/// convergences are shared by the census each reader listed.
+type internal FactIndexListings(bound: TimeSpan, maxFacts: int, time: TimeProvider) =
+    let gate = obj ()
+    let held = Dictionary<string, FactIndexListing>(StringComparer.Ordinal)
+    let generations = Dictionary<string, int64>(StringComparer.Ordinal)
+
+    let generationOf (scopeId: string) =
+        match generations.TryGetValue scopeId with
+        | true, generation -> generation
+        | _ -> 0L
+
+    let expired (listing: FactIndexListing) =
+        time.GetElapsedTime listing.Started >= bound
+
+    // An empty scope weighs one, so the cap bounds the entries too.
+    let weight (listing: FactIndexListing) = listing.Census.Count + 1
+
+    let heldWeight () = held.Values |> Seq.sumBy weight
+
+    /// How long another store's write may go unseen by a point query. The
+    /// listings it saves are most of a run's cost at any length of seconds,
+    /// and the delay is what a reader on another replica notices, so it is
+    /// short.
+    static member Bound = TimeSpan.FromSeconds 5.0
+
+    /// The facts the kept listings may name between them, over every scope.
+    /// Twice the scope size the scale guard warns at, and about 90 MB. A
+    /// scope larger than this is listed by every query.
+    static member MaxFacts = 100_000
+
+    /// Take a ticket, before the first listing starts.
+    member _.Begin(scopeId: string) : FactListingTicket =
+        lock gate (fun () -> {
+            Scope = scopeId
+            Generation = generationOf scopeId
+            Started = time.GetTimestamp()
+        })
+
+    /// The scope's listing, if it is still inside the bound.
+    member _.TryGet(scopeId: string) : FactIndexListing option =
+        lock gate (fun () ->
+            match held.TryGetValue scopeId with
+            | true, listing when not (expired listing) -> Some listing
+            | true, _ ->
+                held.Remove scopeId |> ignore
+                None
+            | _ -> None)
+
+    /// Keep what was listed under `ticket`, unless the scope was written
+    /// since. Listings out of their bound go first, then the oldest, until
+    /// the rest are within the cap.
+    member _.Keep
+        (ticket: FactListingTicket, leaves: FactIndexLeaf list, census: Dictionary<string, int * string>)
+        : unit =
+        lock gate (fun () ->
+            let newest =
+                match held.TryGetValue ticket.Scope with
+                | true, current -> current.Started <= ticket.Started
+                | _ -> true
+
+            if newest && generationOf ticket.Scope = ticket.Generation then
+                held[ticket.Scope] <- {
+                    Leaves = leaves
+                    Census = census
+                    Started = ticket.Started
+                }
+
+            for entry in List.ofSeq held do
+                if expired entry.Value || weight entry.Value > maxFacts then
+                    held.Remove entry.Key |> ignore
+
+            while heldWeight () > maxFacts do
+                let oldest = held |> Seq.minBy _.Value.Started
+                held.Remove oldest.Key |> ignore)
+
+    /// Forget the scope's listing, and refuse any begun before now.
+    member _.Forget(scopeId: string) : unit =
+        lock gate (fun () ->
+            generations[scopeId] <- generationOf scopeId + 1L
+            held.Remove scopeId |> ignore)
+
+    /// How many scopes' listings are held.
+    member _.Count = lock gate (fun () -> held.Count)
+
 /// Why one fact blob that exists could not be read. A blob that does not
 /// exist is an absence, not a fault.
 type FactReadFault =
@@ -395,6 +521,7 @@ type FactScopeExport = {
 /// metric-surface policy explicitly; or `createWithIndex` to choose the
 /// point-read index policy as well).
 type BlobFactStore
+    internal
     (
         storage: IBlobStorage,
         events: IEventStore,
@@ -402,7 +529,8 @@ type BlobFactStore
         clock: unit -> DateTime,
         surfaceOptions: FactSurfaceOptions,
         indexOptions: FactIndexOptions,
-        logger: ILogger option
+        logger: ILogger option,
+        time: TimeProvider
     ) =
 
     static let jsonOptions = PlatformJson.options
@@ -463,6 +591,27 @@ type BlobFactStore
         match surfaceCache with
         | Some cache -> cache.Store(scopeId, metric, snapshot)
         | None -> ()
+
+    // The census and leaves point queries share. They do not exist when the
+    // index is disabled, so a disabled policy holds nothing. They expire by
+    // `time`, never by `clock`: that one stamps transaction time, and a caller
+    // may hold it still or set it back.
+    let listings =
+        if indexOptions.Enabled then
+            Some(FactIndexListings(FactIndexListings.Bound, FactIndexListings.MaxFacts, time))
+        else
+            None
+
+    // Held by an operation that writes the scope's facts or leaves. The
+    // listing is forgotten as the operation ends, when everything it wrote is
+    // listed, and however it ends: a write that failed may have stored part of
+    // what it was given, and one that found its facts already stored may have
+    // found another store's.
+    let forgettingListing (scopeId: string) : IDisposable =
+        { new IDisposable with
+            member _.Dispose() =
+                listings |> Option.iter _.Forget(scopeId)
+        }
 
     // Concurrent convergences of one (scope, metric, census)
     // share one run. A cold page fires several series reads of one metric at
@@ -829,33 +978,68 @@ type BlobFactStore
         leaves
         |> List.filter (FactIndexLayout.mayShareLineage subjectMetric period methodHash)
 
-    /// The facts a query's clauses can concern. Narrowed through the index
-    /// when the query names a subject AND a metric and the index is
-    /// complete; every fact otherwise — the enumeration, repairing the
-    /// index on the way when it was found incomplete. The query pipeline
-    /// filters whatever this returns, so a wider read is never a wrong one.
-    let queryCandidates (scopeId: string) (query: FactQuery) : Async<Fact list> = async {
-        match query.Subject, query.Metric with
-        | Some subject, Some metric when indexOptions.Enabled ->
+    /// The facts `narrow` admits when the index, as listed now, is complete;
+    /// every fact otherwise, repairing the index on the way when it was found
+    /// incomplete. `completed` is given a complete listing before its facts
+    /// are read.
+    let readListed
+        (scopeId: string)
+        (completed: FactIndexLeaf list -> Dictionary<string, int * string> -> unit)
+        (narrow: FactIndexLeaf list -> Dictionary<string, int * string> -> string list)
+        : Async<Fact list> =
+        async {
             let! names = storage.List(scopeId, factsPrefix)
             let! state = readIndex scopeId names
 
             match state with
             | Complete(leaves, census) ->
-                let key = FactIndexLayout.subjectMetricKey subject metric
-
-                return!
-                    leaves
-                    |> Seq.filter (fun l ->
-                        l.SubjectMetric = key
-                        && (query.PeriodOverlaps |> Option.forall (fun p -> FactIndexLayout.mayOverlap p l)))
-                    |> admittedNames census
-                    |> loadNames scopeId
+                completed leaves census
+                return! narrow leaves census |> loadNames scopeId
             | Incomplete indexed ->
                 let! all = loadNames scopeId names
                 do! repairIndex scopeId all indexed
                 return all
             | NotConsulted -> return! loadNames scopeId names
+        }
+
+    /// The facts a query's clauses can concern. Narrowed through the index
+    /// when the query names a subject AND a metric and the index is
+    /// complete; every fact otherwise — the enumeration, repairing the
+    /// index on the way when it was found incomplete. The query pipeline
+    /// filters whatever this returns, so a wider read is never a wrong one.
+    ///
+    /// Only a complete index is kept for the next query. An incomplete one
+    /// was repaired by this read, which the next listing confirms, and below
+    /// the threshold there are no leaves to keep.
+    let queryCandidates (scopeId: string) (query: FactQuery) : Async<Fact list> = async {
+        match query.Subject, query.Metric, listings with
+        | Some subject, Some metric, Some listings ->
+            let key = FactIndexLayout.subjectMetricKey subject metric
+
+            let narrowed (leaves: FactIndexLeaf list) (census: Dictionary<string, int * string>) =
+                leaves
+                |> Seq.filter (fun l ->
+                    l.SubjectMetric = key
+                    && (query.PeriodOverlaps |> Option.forall (fun p -> FactIndexLayout.mayOverlap p l)))
+                |> admittedNames census
+
+            let fromListing = async {
+                let ticket = listings.Begin scopeId
+                let keep leaves census = listings.Keep(ticket, leaves, census)
+                return! readListed scopeId keep narrowed
+            }
+
+            match listings.TryGet scopeId with
+            | None -> return! fromListing
+            | Some kept ->
+                let names = narrowed kept.Leaves kept.Census
+                let! facts = loadNames scopeId names
+
+                if List.length facts = List.length names then
+                    return facts
+                else
+                    listings.Forget scopeId
+                    return! fromListing
         | _ -> return! loadAll scopeId
     }
 
@@ -1785,6 +1969,8 @@ type BlobFactStore
         (request: WriteRequest)
         : Async<Result<DraftsWritten, FactStoreError>> =
         async {
+            use _ = forgettingListing scopeId
+
             // The census. The blob name IS the fact id (the same property
             // the metric surface rests on), so presence is decided by a
             // single `List` call — no download per draft, at any batch size.
@@ -2012,6 +2198,20 @@ type BlobFactStore
                             )
         }
 
+    /// Every policy and a logger: a faulted read is logged as well as
+    /// counted (`ReadFaults`).
+    new
+        (
+            storage: IBlobStorage,
+            events: IEventStore,
+            registry: Grounding.IMetricRegistry option,
+            clock: unit -> DateTime,
+            surfaceOptions: FactSurfaceOptions,
+            indexOptions: FactIndexOptions,
+            logger: ILogger option
+        ) =
+        BlobFactStore(storage, events, registry, clock, surfaceOptions, indexOptions, logger, TimeProvider.System)
+
     /// The four-argument shape, from before the metric surface, on the default surface policy.
     /// An explicit secondary constructor rather than an optional parameter
     /// on the primary: an optional argument folds into one widened
@@ -2067,6 +2267,7 @@ type BlobFactStore
     /// Writes regardless of the size threshold — an operator asking for a
     /// rebuild gets one. Returns the number of facts indexed.
     member _.RebuildIndex(scopeId: string) : Async<int> = async {
+        use _ = forgettingListing scopeId
         let! all = loadAll scopeId
         return! writeLeaves scopeId all
     }
@@ -2169,6 +2370,8 @@ type BlobFactStore
             if dryRun || List.isEmpty changes then
                 return Ok report
             else
+                use _ = forgettingListing scopeId
+
                 let! written =
                     changes
                     |> List.map (fun (_, after) -> async {
@@ -2286,6 +2489,10 @@ type BlobFactStore
     /// surface policy is disabled. Internal: exposed to the test pack so
     /// "the cache is off when the surface is" is asserted, not assumed.
     member internal _.SurfaceCache: FactSurfaceCache option = surfaceCache
+
+    /// The listings point queries share, or `None` when the index policy is
+    /// disabled. Internal, for the same reason.
+    member internal _.Listings: FactIndexListings option = listings
 
     /// Registry-less construction — the shape from before canonical-method selection, byte-for-byte.
     new(storage: IBlobStorage, events: IEventStore, clock: unit -> DateTime) =
@@ -2469,22 +2676,9 @@ type BlobFactStore
                             if not indexOptions.Enabled then
                                 loadAll scopeId
                             else
-                                async {
-                                    let! names = storage.List(scopeId, factsPrefix)
-                                    let! index = readIndex scopeId names
-
-                                    match index with
-                                    | Complete(leaves, census) ->
-                                        return!
-                                            lineageLeaves leaves f.Subject f.Metric f.Period f.Method
-                                            |> admittedNames census
-                                            |> loadNames scopeId
-                                    | Incomplete indexed ->
-                                        let! all = loadNames scopeId names
-                                        do! repairIndex scopeId all indexed
-                                        return all
-                                    | NotConsulted -> return! loadNames scopeId names
-                                }
+                                readListed scopeId (fun _ _ -> ()) (fun leaves census ->
+                                    lineageLeaves leaves f.Subject f.Metric f.Period f.Method
+                                    |> admittedNames census)
 
                         let chain =
                             facts |> List.filter (fun g -> Fact.lineageKey g = key) |> List.sortBy _.AsOf
