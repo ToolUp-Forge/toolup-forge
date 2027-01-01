@@ -16,6 +16,10 @@
 /// **The corpus is a build input**, found as `Corpus` says. An absent
 /// corpus is one loud failure, never a skip: a conformance run without its
 /// corpus certifies nothing.
+///
+/// `keptListingTests` needs no corpus. It holds the blob store's point query,
+/// answered from a listing an earlier query made, to the answer a listing of
+/// its own gives.
 module ToolUp.Platform.Tests.FactSpecConformance
 
 open System
@@ -30,6 +34,7 @@ open ToolUp.Facts
 open ToolUp.Platform
 open ToolUp.Platform.BlobStorage
 open ToolUp.Platform.Infra
+open ToolUp.Platform.Tests
 open ToolUp.Platform.Tests.Contracts
 open ToolUp.Platform.Tests.Support
 
@@ -321,5 +326,376 @@ let tests =
                 match FactStoreCodec.read (text v) with
                 | Ok f -> Expect.equal (Some f.FactId) target.Digest v.Id
                 | Error refusal -> failtestf "%s was refused: %s" v.Id (Refusal.describe refusal)
+        }
+    ]
+
+/// A monotonic clock that moves only when it is told to.
+type private ManualTime() =
+    inherit TimeProvider()
+    let mutable now = 0L
+    member _.Advance(by: TimeSpan) = now <- now + by.Ticks
+    override _.GetTimestamp() = now
+    override _.TimestampFrequency = TimeSpan.TicksPerSecond
+
+/// Storage that counts the listings of the census and of the index, and can
+/// run one action between the two listings of a read.
+type private ListingStorage(inner: IBlobStorage) =
+    let mutable census = 0
+    let mutable index = 0
+    let mutable beforeIndex: Async<unit> option = None
+
+    member _.Listings = census, index
+
+    member _.Reset() =
+        census <- 0
+        index <- 0
+
+    member _.BeforeNextIndexListing(action: Async<unit>) = beforeIndex <- Some action
+
+    interface IBlobStorage with
+        member _.CanComposeFrom = false
+        member _.ComposeFrom(_, _, _) = composeNotSupported "test double"
+
+        member _.Upload(container, blobName, content) =
+            inner.Upload(container, blobName, content)
+
+        member _.Download(container, blobName) = inner.Download(container, blobName)
+        member _.Delete(container, blobName) = inner.Delete(container, blobName)
+
+        member _.List(container, prefix) = async {
+            if prefix = "_facts/" then
+                census <- census + 1
+
+            if prefix = FactIndex.Prefix then
+                index <- index + 1
+
+                match beforeIndex with
+                | Some action ->
+                    beforeIndex <- None
+                    do! action
+                | None -> ()
+
+            return! inner.List(container, prefix)
+        }
+
+        member _.Exists(container, blobName) = inner.Exists(container, blobName)
+        member _.GetMetadata(container, blobName) = inner.GetMetadata(container, blobName)
+
+        member _.DownloadRange(container, blobName, offset, length) =
+            inner.DownloadRange(container, blobName, offset, length)
+
+        member _.Erase(container, prefix, policy, dryRun) =
+            inner.Erase(container, prefix, policy, dryRun)
+
+/// One scope over one storage, and the stores that read and write it.
+type private KeptListing(policy: FactIndexOptions) =
+    let storage = ListingStorage(InMemoryBlobStorage.InMemoryBlobStorage())
+    let time = ManualTime()
+    let scope = TestScope.resolved "kept"
+    let start = DateTime(2026, 11, 1, 0, 0, 0, DateTimeKind.Utc)
+    let mutable written = 0
+
+    // Each fact is asserted one second after the one before it, by whichever
+    // store asserts it, and every read is taken at an instant after them all.
+    let writeClock () =
+        written <- written + 1
+        start.AddSeconds(float written)
+
+    let storeAt (clock: unit -> DateTime) =
+        BlobFactStore(
+            storage,
+            InMemoryEventStore.InMemoryEventStore(),
+            None,
+            clock,
+            FactSurfaceOptions.disabled,
+            policy,
+            None,
+            time
+        )
+
+    let subject = storeAt writeClock
+
+    /// The store under test.
+    member _.Store = subject
+
+    /// A store with nothing kept: what one more process would be.
+    member _.Another() = storeAt writeClock
+
+    member _.Storage = storage
+    member _.Blobs = storage :> IBlobStorage
+    member _.Time = time
+
+    static member Draft (sku: int) (metric: string) (value: decimal) : FactDraft = {
+        Subject = {
+            Hierarchy = "geography"
+            Path = [ "eu"; $"sku-{sku}" ]
+        }
+        Metric = MetricRef metric
+        Value = KernelFixtures.scalar value
+        Period =
+            KernelFixtures.period
+                (DateTime(2026, 4, 1, 0, 0, 0, DateTimeKind.Utc))
+                (DateTime(2026, 7, 1, 0, 0, 0, DateTimeKind.Utc))
+                None
+        Method = Computed("rollup", "1", "p0")
+        Evidence = {
+            ResultRef = None
+            InputHashes = [ $"{sku}-{metric}-{value}" ]
+            TriggerRef = None
+        }
+        Confidence = None
+        Disclosure = Disclosure.Surfaceable
+    }
+
+    member _.Write (store: IFactStore) (draft: FactDraft) : Async<Fact> =
+        store.Assert(scope, draft) |> TestScope.ok
+
+    member _.Erase(fact: Fact) : Async<unit> = async {
+        let! erased = (storage :> IBlobStorage).Delete("kept", $"_facts/{fact.FactId}.json")
+        Expect.isOk erased "the fact blob is erased"
+    }
+
+    member _.Query (store: IFactStore) (query: FactQuery) : Async<Fact list> =
+        store.Query(scope, query) |> TestScope.ok
+
+    /// The current heads of one subject and metric.
+    member this.Heads (store: IFactStore) (sku: int) (metric: string) : Async<Fact list> =
+        this.Query store (FactQuery.forSubjectMetric (KeptListing.Draft sku metric 0m).Subject (MetricRef metric))
+
+    /// Six subjects of two metrics, written by another store.
+    member this.Seed() : Async<Fact list> = async {
+        let store = this.Another()
+
+        let! facts =
+            [
+                for sku in 1..6 do
+                    for metric in [ "revenue"; "margin" ] ->
+                        this.Write store (KeptListing.Draft sku metric (decimal sku))
+            ]
+            |> Async.Sequential
+
+        return List.ofArray facts
+    }
+
+let private justUnderBound = FactIndexListings.Bound - TimeSpan.FromMilliseconds 1.0
+
+let keptListingTests =
+    testList "Blob fact store — a kept listing answers as a listing does" [
+
+        testAsync "a run of point queries over a complete index lists the census and the index once" {
+            let kept = KeptListing FactIndexOptions.always
+            let! seeded = kept.Seed()
+            kept.Storage.Reset()
+
+            for round in 1..5 do
+                for fact in seeded do
+                    let! heads = kept.Query kept.Store (FactQuery.forSubjectMetric fact.Subject fact.Metric)
+                    Expect.equal heads [ fact ] $"round {round} finds the one fact"
+
+            Expect.equal kept.Storage.Listings (1, 1) "sixty queries, one listing of each"
+
+            kept.Time.Advance FactIndexListings.Bound
+            let! _ = kept.Heads kept.Store 1 "revenue"
+            let! _ = kept.Heads kept.Store 2 "revenue"
+            Expect.equal kept.Storage.Listings (2, 2) "the bound costs one more of each, whatever follows"
+        }
+
+        testAsync "a disabled index, and a scope below the threshold, keep nothing" {
+            let disabled = KeptListing FactIndexOptions.disabled
+            let! _ = disabled.Seed()
+            disabled.Storage.Reset()
+
+            for _ in 1..3 do
+                let! heads = disabled.Heads disabled.Store 1 "revenue"
+                Expect.hasLength heads 1 "the enumeration answers"
+
+            Expect.equal disabled.Storage.Listings (3, 0) "one census a query, as before, and no index listing"
+            Expect.isNone disabled.Store.Listings "a disabled policy holds nothing to keep a listing in"
+
+            let below = KeptListing FactIndexOptions.defaults
+            let! _ = below.Seed()
+            below.Storage.Reset()
+
+            for _ in 1..3 do
+                let! heads = below.Heads below.Store 1 "revenue"
+                Expect.hasLength heads 1 "the enumeration answers"
+
+            Expect.equal below.Storage.Listings (3, 0) "one census a query, and no index listing"
+            Expect.equal (below.Store.Listings |> Option.map _.Count) (Some 0) "and nothing is kept"
+        }
+
+        testAsync "a kept listing and a listing per query give the same facts in the same order" {
+            let kept = KeptListing FactIndexOptions.always
+            let! seeded = kept.Seed()
+            let mutable comparisons = 0
+            let mutable answered = 0
+
+            // A store made for one query has nothing kept, so it lists.
+            let compare (after: string) = async {
+                for sku in 1..6 do
+                    for metric in [ "revenue"; "margin" ] do
+                        let draft = KeptListing.Draft sku metric 0m
+                        let heads = FactQuery.forSubjectMetric draft.Subject draft.Metric
+
+                        for query in
+                            [
+                                heads
+                                { heads with IncludeSuperseded = true }
+                                {
+                                    heads with
+                                        PeriodOverlaps = Some draft.Period
+                                }
+                            ] do
+                            let! viaKept = kept.Query kept.Store query
+                            let! viaListing = kept.Query (kept.Another()) query
+                            comparisons <- comparisons + 1
+
+                            if not (List.isEmpty viaListing) then
+                                answered <- answered + 1
+
+                            Expect.equal viaKept viaListing $"after {after}: {metric} of subject {sku}"
+            }
+
+            do! compare "the seed"
+
+            let! successor = kept.Write kept.Store (KeptListing.Draft 1 "revenue" 101m)
+            Expect.equal successor.Supersedes (Some seeded.Head.FactId) "the write supersedes the seeded head"
+            do! compare "a write through the store"
+
+            // The predecessor is current again once its successor is gone.
+            do! kept.Erase successor
+            do! compare "an erasure of a head"
+            let! restored = kept.Heads kept.Store 1 "revenue"
+            Expect.equal restored [ seeded.Head ] "the erased fact is not served, and the one it superseded is"
+
+            do! kept.Erase seeded[2]
+            do! compare "an erasure of a whole lineage"
+
+            let! _ = kept.Write (kept.Another()) (KeptListing.Draft 3 "margin" 103m)
+            let! _ = kept.Write (kept.Another()) (KeptListing.Draft 7 "margin" 107m)
+            kept.Time.Advance FactIndexListings.Bound
+            do! compare "writes through another store, once the bound has passed"
+
+            let! _ = kept.Write kept.Store (KeptListing.Draft 2 "revenue" 102m)
+            do! compare "a write over the erased lineage"
+
+            Expect.isGreaterThan (4 * answered) (3 * comparisons) "most comparisons return facts"
+        }
+
+        testAsync "a write through another store is seen within the bound" {
+            let kept = KeptListing FactIndexOptions.always
+            let! seeded = kept.Seed()
+            let! before = kept.Heads kept.Store 1 "revenue"
+            let! successor = kept.Write (kept.Another()) (KeptListing.Draft 1 "revenue" 101m)
+
+            kept.Time.Advance justUnderBound
+            let! inside = kept.Heads kept.Store 1 "revenue"
+            Expect.equal before [ seeded.Head ] "the head before the write"
+            Expect.equal inside before "inside the bound the kept listing still answers"
+
+            kept.Time.Advance(FactIndexListings.Bound - justUnderBound)
+            let! after = kept.Heads kept.Store 1 "revenue"
+            Expect.equal after [ successor ] "at the bound the write is seen"
+        }
+
+        testAsync "a use of a kept listing does not extend it" {
+            let kept = KeptListing FactIndexOptions.always
+            let! _ = kept.Seed()
+            let! _ = kept.Heads kept.Store 1 "revenue"
+            let! successor = kept.Write (kept.Another()) (KeptListing.Draft 1 "revenue" 101m)
+
+            for _ in 1..4 do
+                kept.Time.Advance(FactIndexListings.Bound / 4.0)
+                let! _ = kept.Heads kept.Store 2 "revenue"
+                ()
+
+            let! after = kept.Heads kept.Store 1 "revenue"
+            Expect.equal after [ successor ] "queries all through the bound do not hold the write back"
+        }
+
+        testAsync "a listing a write overlapped is not kept" {
+            let kept = KeptListing FactIndexOptions.always
+            let! seeded = kept.Seed()
+            let mutable successor = None
+
+            // The census is listed, then the write lands whole, then the index is
+            // listed: every fact of that census has its leaf, so the index reads
+            // as complete without the new fact.
+            kept.Storage.BeforeNextIndexListing(
+                async {
+                    let! fact = kept.Write kept.Store (KeptListing.Draft 1 "revenue" 101m)
+                    successor <- Some fact
+                }
+            )
+
+            let! during = kept.Heads kept.Store 1 "revenue"
+            Expect.equal during [ seeded.Head ] "the query that began first answers from the census it listed"
+            let! after = kept.Heads kept.Store 1 "revenue"
+            Expect.equal (Some after) (successor |> Option.map List.singleton) "the next query sees the write"
+        }
+
+        testAsync "a write that finds its fact already stored shows it to the next query" {
+            let kept = KeptListing FactIndexOptions.always
+            let! _ = kept.Seed()
+            let! _ = kept.Heads kept.Store 1 "revenue"
+            let draft = KeptListing.Draft 1 "revenue" 101m
+            let! theirs = kept.Write (kept.Another()) draft
+            let! ours = kept.Write kept.Store draft
+            Expect.equal ours theirs "the draft is the fact the other store wrote"
+            let! after = kept.Heads kept.Store 1 "revenue"
+            Expect.equal after [ theirs ] "a caller told its fact is stored can read it"
+        }
+
+        testAsync "a fact another store re-keyed is found at once, not missing for the bound" {
+            let kept = KeptListing FactIndexOptions.always
+            let! seeded = kept.Seed()
+            let! _ = kept.Heads kept.Store 1 "revenue"
+
+            // The order the id migration works in: the new blob and its leaf,
+            // then the old blob's delete.
+            let! replacement = kept.Write (kept.Another()) (KeptListing.Draft 1 "revenue" 101m)
+            do! kept.Erase seeded.Head
+
+            let! after = kept.Heads kept.Store 1 "revenue"
+            Expect.equal after [ replacement ] "a missing blob sends the query to a new listing"
+        }
+
+        testAsync "rebuilding the index forgets the kept listing" {
+            let kept = KeptListing FactIndexOptions.always
+            let! _ = kept.Seed()
+            let! _ = kept.Heads kept.Store 1 "revenue"
+            Expect.equal (kept.Store.Listings |> Option.map _.Count) (Some 1) "the query kept its listing"
+            let! _ = kept.Store.RebuildIndex "kept"
+            Expect.equal (kept.Store.Listings |> Option.map _.Count) (Some 0) "the rebuild forgot it"
+        }
+
+        test "the kept listings are bounded by the facts they name, oldest out first" {
+            let time = ManualTime()
+            let listings = FactIndexListings(TimeSpan.FromSeconds 5.0, 10, time)
+
+            let keep (scopeId: string) (facts: int) =
+                let census = Collections.Generic.Dictionary<string, int * string>()
+
+                for i in 1..facts do
+                    census[string i] <- (i, string i)
+
+                listings.Keep(listings.Begin scopeId, [], census)
+                time.Advance(TimeSpan.FromSeconds 1.0)
+
+            let held () =
+                [ "a"; "b"; "c" ]
+                |> List.filter (fun scopeId -> (listings.TryGet scopeId).IsSome)
+
+            keep "a" 4
+            keep "b" 4
+            Expect.equal (held ()) [ "a"; "b" ] "two scopes of four facts are within ten"
+            keep "c" 4
+            Expect.equal (held ()) [ "b"; "c" ] "a third puts the oldest out"
+            keep "a" 11
+            Expect.equal (held ()) [ "b"; "c" ] "a scope larger than the cap is not kept, and puts nothing out"
+
+            time.Advance(TimeSpan.FromSeconds 5.0)
+            keep "a" 1
+            Expect.equal listings.Count 1 "a listing kept sweeps out those past the bound"
         }
     ]

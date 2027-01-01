@@ -444,13 +444,50 @@ leaf set is both the by-subject-and-metric index (the first segment) and
 the by-lineage index (the first two). It holds no fact data: the fact blobs
 are the truth, and deleting every leaf loses nothing.
 
-**When it answers.** Every consulting read lists the census (`_facts/`) and
-the leaves, and the index answers only when every fact in the census has a
-leaf. Anything else — a failed leaf write, a fact written behind the store's
-back, an index someone deleted — makes that one read enumerate, which is
-always right, and write the missing leaves from the facts it just read. A
-failed index write therefore costs one slower read and never a different
-answer; the listings are two calls that fetch names, never blobs.
+**When it answers.** The index answers only when every fact in the scope's
+census (its `_facts/` listing) has a leaf. Anything else — a failed leaf
+write, a fact written behind the store's back, an index someone deleted —
+makes that one read enumerate, which is always right, and write the missing
+leaves from the facts it just read. A failed index write therefore costs one
+slower read and never a different answer. Comparing the two takes two
+listings, which fetch names, never blobs.
+
+**What is kept between queries.** A `Query` naming a subject and a metric
+keeps the census and the leaves it listed, when the index was complete, and
+the queries after it answer from them without listing. Every other read
+lists for itself: the lineage-head lookup inside an assert, a supersession
+chain, the metric surface and the taint index. A kept listing serves a query
+only while it is right:
+
+| What happened since it was listed | What the next query does |
+|---|---|
+| A write, an id migration or an index rebuild through this store | Lists again. The listing is forgotten before the call returns, whether the call wrote, failed or found its facts already stored, and a listing the write overlapped is not kept |
+| An erasure of a fact it returns, by anyone | Lists again. Every fact returned is still downloaded, so an erased fact is never served, and a missing blob shows that the listing is out of date |
+| A write by another store: a second replica, another process, a second instance over the same storage | Answers without that write for at most **5 seconds**, then lists again |
+
+The five seconds are counted from before the listing began, on a clock that
+only moves forward, and using a listing does not extend it. So a fact another
+replica wrote is in every answer to a query that starts five seconds or more
+after the write landed, and a run of queries longer than that lists once per
+five seconds. Until then the answer is the scope as it stood when it was
+listed. A deployment that needs each replica's point reads to see another's
+write at once composes the
+[PostgreSQL store](#the-indexed-store-toolupfactstorespostgres-phase-888), or
+`FactIndexOptions.disabled`, under which every point read downloads the whole
+scope.
+
+The kept listings name at most 100,000 facts between them, over every scope
+(about 90 MB), oldest out first; a larger scope is listed by every query. A
+scope below the threshold and a store under `FactIndexOptions.disabled` keep
+nothing.
+
+Measured over 200 queries, each naming a subject, a metric and a period, on a
+scope of 2,000 facts on `LocalFileStorage`:
+
+| | Listings of `_facts/` | Listings of the index | Downloads | Time |
+|---|---|---|---|---|
+| Listing on every query | 200 | 200 | 200 | 12.2–15.7 s |
+| Keeping the listing | 1 | 1 | 200 | 0.1 s |
 
 **A batch that crosses the threshold indexes the scope (Phase 1122).** The
 size test is taken on the scope as it will stand once the batch's writes
@@ -2429,9 +2466,11 @@ that rewrites a chain.
 slot the composition manifest / composable-surface descriptor report as
 the resolved fact-store kind. Compose the store today via
 `BlobFactStore.create` (over any `IBlobStorage`, auditing to `IEventStore`). The default
-is blob-backed, append-only, and stateless between calls — distributed-ready
-by construction (the content-addressed id makes concurrent writes
-idempotent), and it indexes its own point reads above a threshold (see
+is blob-backed, append-only and distributed-ready by construction (the
+content-addressed id makes concurrent writes idempotent, and what it holds in
+memory between calls is derived from the blobs). It indexes its own point reads
+above a threshold, where a point read can be up to five seconds behind another
+replica's write (see
 [How the blob store serves a point read](#how-the-blob-store-serves-a-point-read-phase-890)).
 A large deployment swaps in the indexed implementation,
 [`ToolUp.FactStores.Postgres`](#the-indexed-store-toolupfactstorespostgres-phase-888),
