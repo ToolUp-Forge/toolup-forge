@@ -15,6 +15,7 @@ The `ToolUp.Remoting.Analyzers` package is the SDK's static analyser rule set: [
 | `TUA002` | `HttpClient` constructed without the platform egress handler | Warning | 0.28.0 |
 | `TUA003` | `Async.RunSynchronously` outside a program entry point | Warning | 0.28.0 |
 | `TUA004` | A message over a kept or tree-built list that carries the enumeration index | Warning | 0.43.0 |
+| `TUA005` | `JsonSerializerOptions` constructed without `PlatformJson` or `FableConverters` | Warning | 0.57.0 |
 
 ### TUR0001 — Remoting API method without an authorisation classification
 
@@ -71,6 +72,14 @@ The `ToolUp.Remoting.Analyzers` package is the SDK's static analyser rule set: [
 - **Rationale:** A row's message is read by `update` against the model current when it arrives, not the one the row was built from, so a position names whichever row sits there by then. Over a `Keep` the index also costs the keep: a key carrying it (`Keep.list rows (List.indexed model.Rows)`) is a new object on every render, so every row is rebuilt on every dispatch and nothing is kept. The rule reads syntax: it reports an upper-case application (`Bump i`) naming an index bound by `mapi` / `iteri`, a tuple over `indexed`, a `for i in a .. b` loop, or an `int` component of a `Keep.create` build, inside a `Keep.create` build or a lambda or loop that builds a tree (`Nodes.*`, `Fuaran.*`, `Keep.*`).
 - **Sanctioned alternative:** Carry the row's identity in the message (`Bump row.Id`), have `update` find the row by that id, and key the `Keep` on the row itself (`Keep.list rowKeep model.Rows`). The index may still name a node (`Nodes.Ids.keyed`) only where the row has no identity of its own, and never a message.
 - **Runtime half:** None: the wrong row is updated, or none, and nothing refuses it, which is why this rule exists.
+
+### TUA005 — `JsonSerializerOptions` constructed without `PlatformJson` or `FableConverters`
+
+- **Severity:** Warning
+- **Since:** 0.57.0
+- **Rationale:** A bare `System.Text.Json.JsonSerializerOptions` omits the Fable/F# converter set, so F# `option`, record and discriminated-union values silently serialise into bare-STJ shapes that fail on Fable or round-trip readers.
+- **Sanctioned alternative:** `PlatformJson.options`, `JsonSerializerOptions(PlatformJson.options, WriteIndented = true)` when overriding a setting, or `FableConverters.create ()` when adding a converter. A construction whose arguments name `PlatformJson` or `FableConverters`, or that sits inside the `FableConverters` or `PlatformJson` module definition, is not flagged.
+- **Runtime half:** None: bare STJ silently serialises F# types into incompatible shapes without throwing, which is why this rule exists.
 
 ## Wiring the analysers into a consumer project
 
