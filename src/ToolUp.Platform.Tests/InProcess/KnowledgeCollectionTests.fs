@@ -26,6 +26,8 @@ open ToolUp.PublicRendering
 open ToolUp.PublicRendering.SemanticSearch
 open SharedTypes
 open KnowledgeBase.ServerIndexStorage
+open KnowledgeBase.ServerApiDeps
+open KnowledgeBase.ServerApiDocuments
 open ToolUp.Platform.Tests.Contracts.InMemoryBlobStorage
 open ToolUp.Platform.Testing
 
@@ -201,7 +203,7 @@ let private resolveDeps (storage: IBlobStorage) (queue: IngestionQueue) =
     services.AddSingleton<IngestionQueue>(queue) |> ignore
     let provider = services.BuildServiceProvider()
 
-    KnowledgeBase.ServerApiDeps.KnowledgeApiDeps.resolveFrom
+    KnowledgeApiDeps.resolveFrom
         provider
         ResolvedScope.anonymous
         (Some KnowledgeCollection.deploymentScope)
@@ -525,8 +527,248 @@ let private fiveMillion = "The desk limit is five million."
 let private nineMillion = "The desk limit is nine million."
 let private twoSignatures = "A breach of the desk limit needs two signatures."
 
+/// The analysts' uploads, which a caller holding no role is outside of.
+let private analystUploads = {
+    teamDocuments with
+        Id = "analyst-documents"
+        Audience = analysts
+}
+
+/// What the knowledge base wrote where a reader or an operator sees it.
+type private Observed = {
+    Denials: ResizeArray<string>
+    Notices: ResizeArray<string>
+}
+
+/// The document manager's dependencies for one request by `reader`, over
+/// `storage` and the composed `collections`.
+let private managerDeps
+    (storage: IBlobStorage)
+    (collections: KnowledgeCollection list)
+    (scope: StorageScope)
+    (reader: AccessContext)
+    =
+    let observed = {
+        Denials = ResizeArray()
+        Notices = ResizeArray()
+    }
+
+    let services = ServiceCollection()
+    services.AddSingleton<IBlobStorage>(storage) |> ignore
+    services.AddSingleton<IngestionQueue>(IngestionQueue()) |> ignore
+    services.AddSingleton<AccessContext>(reader) |> ignore
+
+    services.AddSingleton<INotificationChannel>(
+        { new INotificationChannel with
+            member _.Publish(_, notification) = async {
+                match notification with
+                | CustomNotification(key, _) -> lock observed.Notices (fun () -> observed.Notices.Add key)
+                | _ -> ()
+            }
+
+            member _.Subscribe(_, _) =
+                async.Return Unchecked.defaultof<NotificationSubscriptionId>
+
+            member _.Unsubscribe _ = async.Return()
+        }
+    )
+    |> ignore
+
+    services.AddSingleton<IAuditLog>(
+        { new IAuditLog with
+            member _.Record(_, _, event) = async {
+                match event with
+                | KnowledgeBase.ServerKnowledgeAuditEvents.KnowledgeAudit(KnowledgeBase.ServerKnowledgeAuditEvents.KnowledgeOriginalRetrievalDenied denial) ->
+                    observed.Denials.Add denial.Reason
+                | _ -> ()
+
+                return Ok()
+            }
+
+            member _.GetAuditTrail(_, _, _) = async.Return []
+        }
+    )
+    |> ignore
+
+    register
+        {
+            Collections = collections
+            Files = []
+        }
+        services
+    |> ignore
+
+    let deps =
+        KnowledgeApiDeps.resolveFrom
+            (services.BuildServiceProvider())
+            ResolvedScope.anonymous
+            (Some scope)
+            reader.UserId
+
+    deps, observed
+
+let private scopeOf (key: ScopeKey) (id: string) : StorageScope = {
+    ScopeId = id
+    Container = ScopeKey.container key
+    Persist = true
+}
+
+let private readerScope = scopeOf (ScopeKey.User(UserId "reader-1")) "reader-1"
+let private teamScope = scopeOf (ScopeKey.Team(TeamId "desk")) "desk"
+
+/// A preview seam that counts the links it mints.
+let private mintingSeam (minted: int ref) =
+    { new KnowledgeBase.ServerOriginalPreviewSeam.IOriginalPreviewSeam with
+        member _.Preview(_, _, _, _) = async {
+            minted.Value <- minted.Value + 1
+            return Error NoOriginalAvailable
+        }
+    }
+
+let private run (work: Async<'T>) : 'T = Async.RunSynchronously work
+
+/// A document `reader` uploaded, with its extraction finished.
+let private uploaded (deps: KnowledgeApiDeps) : KnowledgeDocument =
+    let doc =
+        uploadDocument deps (Encoding.UTF8.GetBytes fiveMillion) "limits.txt" |> run
+
+    let deadline = DateTime.UtcNow.AddSeconds 30.0
+
+    while List.isEmpty (loadChunkHashes deps.Storage deps.Scope.Container doc.Id |> run)
+          && DateTime.UtcNow < deadline do
+        Thread.Sleep 20
+
+    doc
+
+/// `deps` lists, opens and serves the original of `doc`.
+let private expectReads (deps: KnowledgeApiDeps) (doc: KnowledgeDocument) (who: string) =
+    Expect.equal (getDocuments deps |> run |> List.map _.Id) [ doc.Id ] (who + " lists the document")
+    Expect.equal (getScopeUsage deps |> run).DocumentCount 1 (who + " is told the scope's usage")
+    Expect.equal (getDocumentVersions deps doc.Id |> run |> List.length) 1 (who + " reads its versions")
+    Expect.isNonEmpty (getSuggestedQuestions deps None |> run) (who + " is offered questions about it")
+
+    match getStatus deps doc.Id |> run with
+    | Failed reason -> failtestf "%s read the status as failed: %s" who reason
+    | _ -> ()
+
+    match getOriginalDocument deps doc.Id |> run with
+    | Ok original -> Expect.equal original.FileName "limits.txt" (who + " opens the original")
+    | Error error -> failtestf "%s was refused the original: %A" who error
+
+    match getOriginalDelivery None deps doc.Id |> run with
+    | Ok _ -> ()
+    | Error error -> failtestf "%s was refused delivery: %A" who error
+
+    let minted = ref 0
+    getOriginalDelivery (Some(mintingSeam minted)) deps doc.Id |> run |> ignore
+    Expect.equal minted.Value 1 (who + " reaches the preview seam")
+
+/// `deps` is answered for the stored document `docId` as for an id that does not exist.
+let private expectFindsNothing (deps: KnowledgeApiDeps) (observed: Observed) (docId: string) =
+    Expect.isEmpty (getDocuments deps |> run) "the list is empty"
+    Expect.equal (getScopeUsage deps |> run).DocumentCount 0 "the usage counts nothing"
+    Expect.isEmpty (getSuggestedQuestions deps None |> run) "no question names a document"
+
+    let minted = ref 0
+    let seam = Some(mintingSeam minted)
+    observed.Denials.Clear()
+
+    for id in [ docId; "no-such-document" ] do
+        Expect.isEmpty (getDocumentVersions deps id |> run) "no version is listed"
+        Expect.equal (getStatus deps id |> run) (Failed "Document not found") "the status finds no document"
+        Expect.equal (getOriginalDocument deps id |> run) (Error NotInScope) "the original is not in scope"
+
+        Expect.equal
+            (getRedactedOriginalDocument None deps id |> run)
+            (Error NotInScope)
+            "nor through the redacting handler"
+
+        Expect.equal (getOriginalDelivery None deps id |> run) (Error NotInScope) "nor delivered inline"
+        Expect.equal (getOriginalDelivery seam deps id |> run) (Error NotInScope) "nor by a link"
+
+    Expect.equal minted.Value 0 "no link was minted"
+    Expect.equal (List.ofSeq observed.Denials) (List.replicate 8 "NotInScope") "and each refusal is audited"
+
 let tests =
     testList "Declared knowledge collections" [
+        test "the document manager answers a caller outside the upload collection as for no document" {
+            for scope in [ readerScope; teamScope ] do
+                let storage = InMemoryBlobStorage() :> IBlobStorage
+                let inside, _ = managerDeps storage [ analystUploads ] scope analyst
+                let doc = uploaded inside
+                expectReads inside doc "a caller the collection admits"
+
+                let outside, observed = managerDeps storage [ analystUploads ] scope (caller [])
+                expectFindsNothing outside observed doc.Id
+
+                let rebound =
+                    outside
+                    |> KnowledgeApiDeps.withCatalogStore (KnowledgeApiDeps.catalogStore outside)
+
+                expectFindsNothing rebound observed doc.Id
+        }
+
+        test "the document manager is unchanged where no upload collection is declared" {
+            for collections in [ []; [ collectionOf "glossary" analysts [] ] ] do
+                let storage = InMemoryBlobStorage() :> IBlobStorage
+
+                for reader in [ caller []; analyst ] do
+                    let deps, _ = managerDeps storage collections readerScope reader
+
+                    let doc =
+                        match getDocuments deps |> run with
+                        | [] -> uploaded deps
+                        | documents -> List.exactlyOne documents
+
+                    expectReads deps doc "any caller"
+        }
+
+        test "the platform and deployment scopes are not the upload collection's to judge" {
+            let storage = InMemoryBlobStorage() :> IBlobStorage
+
+            let deps, _ =
+                managerDeps storage [ analystUploads ] KnowledgeCollection.deploymentScope (caller [])
+
+            expectReads deps (uploaded deps) "a caller in the deployment scope"
+
+            let own, _ = managerDeps storage [ analystUploads ] readerScope (caller [])
+
+            let platform =
+                {
+                    own with
+                        Scope = KnowledgeCollection.deploymentScope
+                        VectorScope = Platform
+                }
+                |> KnowledgeApiDeps.inheritCatalogStore own
+
+            Expect.hasLength (getDocuments platform |> run) 1 "the platform library is listed"
+        }
+
+        test "a caller outside the upload collection uploads, and is not told what the scope holds" {
+            let storage = InMemoryBlobStorage() :> IBlobStorage
+
+            let outside, sentOutside =
+                managerDeps storage [ analystUploads ] teamScope (caller [])
+
+            let doc = uploaded outside
+
+            match doc.Status with
+            | UploadRejected reason -> failtestf "the upload was refused: %s" reason
+            | _ -> ()
+
+            let inside, sentInside = managerDeps storage [ analystUploads ] teamScope analyst
+            Expect.equal (getDocuments inside |> run |> List.map _.Id) [ doc.Id ] "an analyst reads what was uploaded"
+
+            outside.PublishInventory() |> run
+            inside.PublishInventory() |> run
+
+            Expect.isFalse
+                (sentOutside.Notices.Contains InventoryUpdatedNotificationKey)
+                "the uploader is sent no inventory"
+
+            Expect.isTrue (sentInside.Notices.Contains InventoryUpdatedNotificationKey) "an analyst is"
+        }
+
         test "a replaced file answers with its new bytes alone from the next start" {
             withDeployment (fun deployment ->
                 let declaring text = [

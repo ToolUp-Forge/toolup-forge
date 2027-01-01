@@ -147,7 +147,36 @@ type KnowledgeApiDeps = {
     UrlFetcher: KnowledgeBase.ServerBulkImport.IUrlContentFetcher option
 }
 
+/// Who may read the documents the deployment's users add to their own scopes.
+/// Registered by a composition that declares knowledge collections.
+type internal OwnDocumentAdmission = { Admits: AccessContext -> bool }
+
 module KnowledgeApiDeps =
+
+    let private ownDocumentAdmissionBindings =
+        System.Runtime.CompilerServices.ConditionalWeakTable<KnowledgeApiDeps, OwnDocumentAdmission>()
+
+    /// Only a team's or a user's own scope is judged. The platform scope is the
+    /// operator's, and the deployment scope holds the declared files, which the
+    /// start ingests with no caller.
+    let private admitsReads (admission: OwnDocumentAdmission) (scope: VectorScope) (context: AccessContext) : bool =
+        match scope with
+        | Team _
+        | User _ -> admission.Admits context
+        | Platform
+        | Deployment -> true
+
+    /// Whether the caller may read the documents in the scope `deps` names.
+    /// Always when `deps` carries no admission.
+    let internal readsDocuments (deps: KnowledgeApiDeps) : bool =
+        match ownDocumentAdmissionBindings.TryGetValue deps with
+        | true, admission -> admitsReads admission deps.VectorScope deps.AccessContext
+        | false, _ -> true
+
+    let private inheritOwnDocumentAdmission (source: KnowledgeApiDeps) (target: KnowledgeApiDeps) : unit =
+        match ownDocumentAdmissionBindings.TryGetValue source with
+        | true, admission -> ownDocumentAdmissionBindings.AddOrUpdate(target, admission)
+        | false, _ -> ()
 
     let private catalogStoreBindings =
         System.Runtime.CompilerServices.ConditionalWeakTable<KnowledgeApiDeps, IKnowledgeCatalogStore>()
@@ -165,15 +194,17 @@ module KnowledgeApiDeps =
     let withCatalogStore (store: IKnowledgeCatalogStore) (deps: KnowledgeApiDeps) : KnowledgeApiDeps =
         let copy = { deps with Storage = deps.Storage }
         catalogStoreBindings.AddOrUpdate(copy, store)
+        inheritOwnDocumentAdmission deps copy
         copy
 
     /// Copy any explicit `IKnowledgeCatalogStore` binding from `source` onto
-    /// `target` (used when cloning `KnowledgeApiDeps` with record-update syntax).
+    /// `target`, and who may read its documents (used when cloning `KnowledgeApiDeps` with record-update syntax).
     let inheritCatalogStore (source: KnowledgeApiDeps) (target: KnowledgeApiDeps) : KnowledgeApiDeps =
         match catalogStoreBindings.TryGetValue source with
         | true, store -> catalogStoreBindings.AddOrUpdate(target, store)
         | false, _ -> ()
 
+        inheritOwnDocumentAdmission source target
         target
 
     /// Resolve all DI values + build the four local closures, given the
@@ -337,8 +368,16 @@ module KnowledgeApiDeps =
             resolvedCatalog
             |> Option.defaultWith (fun () -> BlobKnowledgeCatalogStore.forStorage storage)
 
+        let ownDocumentAdmission =
+            ServiceComposition.tryService<OwnDocumentAdmission> services
+
+        // The snapshot counts the scope's documents and names the newest, so a
+        // caller who may not list them is not sent it after its own upload.
         let publishInventory () =
-            publishInventoryUpdateWithCatalog effectiveCatalog storage notifications logger userId scope.Container
+            match ownDocumentAdmission with
+            | Some admission when not (admitsReads admission vectorScope accessContext) -> async.Return()
+            | _ ->
+                publishInventoryUpdateWithCatalog effectiveCatalog storage notifications logger userId scope.Container
 
         let ensureContextWriteAllowed () : Async<Result<unit, string>> = async {
             match accessContext.Subject with
@@ -398,6 +437,9 @@ module KnowledgeApiDeps =
         match resolvedCatalog with
         | Some catalog -> catalogStoreBindings.AddOrUpdate(deps, catalog)
         | None -> ()
+
+        ownDocumentAdmission
+        |> Option.iter (fun admission -> ownDocumentAdmissionBindings.AddOrUpdate(deps, admission))
 
         deps
 

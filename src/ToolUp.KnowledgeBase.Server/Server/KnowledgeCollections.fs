@@ -497,6 +497,13 @@ module KnowledgeCollection =
         List.isEmpty collections
         || collections |> List.exists (fun c -> admits context c.Audience && hasUploads c)
 
+    /// Whether the caller may read the users' own documents through the
+    /// document manager: when an upload collection admits it, and always when
+    /// none is declared. A composition that declares only files says nothing of
+    /// who reads what its users upload, so their manager keeps working.
+    let internal admitsDocumentManager (collections: KnowledgeCollection list) (context: AccessContext) : bool =
+        not (List.exists hasUploads collections) || admitsUploads collections context
+
 /// The documents each files collection holds: the ones this process's start
 /// found or ingested for the files the composition declares.
 ///
@@ -555,7 +562,8 @@ type internal KnowledgeCollectionIngestion
 
 /// The registrations `AICompose.withCollections` adds: the set (replacing an
 /// earlier one in place), the documents its collections hold, the retrieval
-/// admission and the start-time ingestion, each once.
+/// admission, the document manager's admission and the start-time ingestion,
+/// each once.
 let internal register (set: KnowledgeCollectionSet) (s: IServiceCollection) : IServiceCollection =
     match
         s
@@ -572,6 +580,12 @@ let internal register (set: KnowledgeCollectionSet) (s: IServiceCollection) : IS
             KnowledgeCollection.admissionBy
                 (sp.GetRequiredService<HeldDocuments>().Holds)
                 (sp.GetRequiredService<KnowledgeCollectionSet>().Collections))
+        |> ignore
+
+        s.AddSingleton<OwnDocumentAdmission>(fun (sp: IServiceProvider) -> {
+            Admits =
+                KnowledgeCollection.admitsDocumentManager (sp.GetRequiredService<KnowledgeCollectionSet>().Collections)
+        })
         |> ignore
 
         s.AddSingleton<IHostedService>(fun (sp: IServiceProvider) ->
