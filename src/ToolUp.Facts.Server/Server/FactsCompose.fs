@@ -824,10 +824,15 @@ module FactsCompose =
                 Func<IServiceProvider, INarrativeGroundingGate>(fun sp ->
                     let disclosure = sp.GetRequiredService<IFactDisclosureGate>()
 
+                    let runModes =
+                        tryService<ModelledRunModePolicy> sp
+                        |> Option.defaultValue ModelledRunModePolicy.defaults
+
                     let published =
                         tryService<IModelledFactStore> sp
                         |> Option.map (fun store ->
-                            ModelledFactCitation.kind store disclosure :> ICitableReferenceKind)
+                            ModelledFactCitation.kindWithRunModes runModes.NarrativeRunModes store disclosure
+                            :> ICitableReferenceKind)
                         |> Option.toList
 
                     FactNarrativeGroundingGate(
@@ -2487,6 +2492,31 @@ module FactsCompose =
                 |> ignore
 
                 services)
+
+    /// Declare which run modes of a published model output (`ModelledFact`)
+    /// count as verified per surface (`ModelledRunModePolicy`): published
+    /// narratives (`NarrativeRunModes`, default `ApprovedOnly`) and the chat
+    /// assistant's answer gate (`AssistantRunModes`, default
+    /// `IncludingPreviews`). Approved outputs (`Promoted` and `Frozen`) are
+    /// admitted under every policy; preview outputs (`ExtendedPreview` and
+    /// `RefitPreview`) are admitted only under `IncludingPreviews`. Composing
+    /// this builder more than once replaces the earlier policy regardless of
+    /// ordering relative to `withOptions`, `withModelledFactStore`, or
+    /// `withModelledFactTools`.
+    ///
+    /// ```fsharp skip=fragment
+    /// ServerApp.empty
+    /// |> FactsCompose.withOptions FactsComposeOptions.defaults
+    /// |> FactsCompose.withModelledFactStore
+    /// |> FactsCompose.withModelledFactTools
+    /// |> FactsCompose.withModelledRunModes {
+    ///     NarrativeRunModes = ModelledRunModeAdmission.IncludingPreviews
+    ///     AssistantRunModes = ModelledRunModeAdmission.ApprovedOnly
+    /// }
+    /// ```
+    let withModelledRunModes (policy: ModelledRunModePolicy) (app: ServerApp) : ServerApp =
+        app
+        |> contribute (fun services -> services.Replace(ServiceDescriptor.Singleton<ModelledRunModePolicy>(policy)))
 
     // ─── The setters the options record replaced ─────────────────────
     //

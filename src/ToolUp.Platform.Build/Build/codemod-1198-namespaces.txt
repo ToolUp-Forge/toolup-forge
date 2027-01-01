@@ -1452,6 +1452,7 @@ type ToolUp.Platform IModelRegistry ToolUp.Platform.Infra
 type ToolUp.Platform IModelScoreProvider ToolUp.Platform.Infra
 type ToolUp.Platform IModelScorer ToolUp.Platform.Infra
 type ToolUp.Platform IModelSpecStore ToolUp.Platform.Infra
+type ToolUp.Platform IModelledCitableReferenceKind ToolUp.Platform.Compose
 type ToolUp.Platform IModuleCertificationVerifier ToolUp.Platform.Compose
 type ToolUp.Platform IModuleVisibilityStore ToolUp.Platform.Infra
 type ToolUp.Platform INarrativeGroundingGate ToolUp.Platform.Compose

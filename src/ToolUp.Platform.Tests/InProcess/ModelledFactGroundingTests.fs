@@ -75,18 +75,21 @@ let private gateOf (f: Fixture) : INarrativeGroundingGate =
         [ ModelledFactCitation.kind f.Modelled f.Disclosure ]
         f.Issuer
 
-/// A shop's modelled revenue for one week: 1,248,300.
-let private publish (f: Fixture) (disclosure: Disclosure) : ModelledFact =
-    // A classification is outside the identity frame: the id stays the
-    // record's own.
+/// A shop's modelled revenue for one week: 1,248,300, under `mode`.
+let private publishWithMode (f: Fixture) (mode: ModelRunMode) (disclosure: Disclosure) : ModelledFact =
+    let provenance = model "shop-response" "2026-06" mode
+
     let fact = {
-        modelled "s1" "revenue" 0 1_248_300m shopModel with
+        modelled "s1" "revenue" 0 1_248_300m provenance with
             Disclosure = disclosure
     }
 
     match f.Modelled.Publish(f.Scope, [ fact ]) |> Async.RunSynchronously with
     | Ok [ stored ] -> stored
     | other -> failtestf "the publish must answer the record, got %A" other
+
+/// A shop's modelled revenue for one week: 1,248,300.
+let private publish (f: Fixture) (disclosure: Disclosure) : ModelledFact = publishWithMode f Promoted disclosure
 
 /// An observed sale for the same shop and week: 1,180,000.
 let private observe (f: Fixture) : Fact =
@@ -315,6 +318,42 @@ let private gateTests =
                 (reasonsOf (check f gate (stating "1.25m" reference)))
                 [ UnregisteredReferenceKind(ModelledFactCitation.ReferenceKind, reference) ]
                 "refused by kind"
+
+        testCase "approved run modes (promoted and frozen) pass by default; preview run modes are refused by name"
+        <| fun _ ->
+            for approvedMode in [ Promoted; Frozen ] do
+                let f = fixture ()
+                let fact = publishWithMode f approvedMode Surfaceable
+                let reference = ModelledFactCitation.reference fact
+
+                match check f (gateOf f) (stating "1.25m" reference) with
+                | Grounded citations ->
+                    Expect.contains
+                        citations
+                        {
+                            ReferenceKind = ModelledFactCitation.ReferenceKind
+                            Reference = reference
+                        }
+                        $"approved mode {ModelRunMode.code approvedMode} passes by default"
+                | other -> failtestf "%A must pass by default, got %A" approvedMode other
+
+            for previewMode in [ ExtendedPreview; RefitPreview ] do
+                let f = fixture ()
+                let fact = publishWithMode f previewMode Surfaceable
+                let reference = ModelledFactCitation.reference fact
+                let code = ModelRunMode.code previewMode
+
+                Expect.equal
+                    (reasonsOf (check f (gateOf f) (stating "1.25m" reference)))
+                    [ UnapprovedModelledRunMode(reference, code) ]
+                    $"preview mode {code} is refused by default under UnapprovedModelledRunMode"
+
+                let wording =
+                    GroundingOffenceReason.describe (UnapprovedModelledRunMode(reference, code))
+
+                Expect.stringContains wording reference "the refusal wording names the reference"
+                Expect.stringContains wording code "and names the preview run mode"
+                Expect.isFalse (wording.Contains "1248300") "and never discloses the value"
     ]
 
 let private signingTests =
@@ -534,6 +573,86 @@ let private compositionTests =
                     (reasonsOf verdict)
                     [ UnregisteredReferenceKind(ModelledFactCitation.ReferenceKind, reference) ]
                     "without one the kind is refused"
+
+        testCase
+            "withModelledRunModes admits preview citations on narratives and doors when configured, in either compose order"
+        <| fun _ ->
+            let factTier =
+                ServerApp.empty
+                |> FactsCompose.withOptions {
+                    FactsComposeOptions.defaults with
+                        EnableStore = true
+                }
+
+            let checkModesUnder (app: ServerApp) =
+                let sp = servicesOf app
+                let scope = TestScope.resolved (newScope ())
+                let store = sp.GetRequiredService<IModelledFactStore>()
+                let gate = sp.GetRequiredService<INarrativeGroundingGate>()
+                let doors = sp.GetRequiredService<ICitationDisclosureGate>()
+
+                [
+                    for mode in [ Promoted; Frozen; ExtendedPreview; RefitPreview ] ->
+                        let fact =
+                            modelled "s1" "revenue" 0 1_248_300m (model "shop-response" "2026-07" mode)
+
+                        store.Publish(scope, [ fact ]) |> Async.RunSynchronously |> ignore
+                        let reference = ModelledFactCitation.reference fact
+                        let citation = NarrativeFacts.CitationRef.ModelledFact fact.ModelledFactId
+
+                        let verdict =
+                            gate.Check(scope, "reader", FactNarrativePublication, stating "1.25m" reference)
+                            |> Async.RunSynchronously
+
+                        let doorMap =
+                            doors.Disclose(scope, "reader", FactNarrativePublication, [ citation ])
+                            |> Async.RunSynchronously
+
+                        mode, reference, verdict, doorMap[citation]
+                ]
+
+            let defaultResults =
+                checkModesUnder (factTier |> FactsCompose.withModelledFactStore)
+
+            for mode, reference, verdict, doorVerdict in defaultResults do
+                match mode with
+                | Promoted
+                | Frozen ->
+                    Expect.isTrue (NarrativeGroundingVerdict.isGrounded verdict) $"{mode} grounded by default"
+                    Expect.equal doorVerdict CitationVerdict.Disclosable $"{mode} disclosable at doors by default"
+                | ExtendedPreview
+                | RefitPreview ->
+                    Expect.equal
+                        (reasonsOf verdict)
+                        [ UnapprovedModelledRunMode(reference, ModelRunMode.code mode) ]
+                        $"{mode} refused by default"
+
+                    Expect.equal doorVerdict CitationVerdict.Unresolved $"{mode} withheld at doors by default"
+
+            let allowPreviewsPolicy = {
+                ModelledRunModePolicy.defaults with
+                    NarrativeRunModes = ModelledRunModeAdmission.IncludingPreviews
+            }
+
+            for app in
+                [
+                    factTier
+                    |> FactsCompose.withModelledFactStore
+                    |> FactsCompose.withModelledRunModes allowPreviewsPolicy
+                    ServerApp.empty
+                    |> FactsCompose.withModelledRunModes allowPreviewsPolicy
+                    |> FactsCompose.withModelledFactStore
+                    |> FactsCompose.withOptions {
+                        FactsComposeOptions.defaults with
+                            EnableStore = true
+                    }
+                ] do
+                for mode, _, verdict, doorVerdict in checkModesUnder app do
+                    Expect.isTrue
+                        (NarrativeGroundingVerdict.isGrounded verdict)
+                        $"{mode} grounded when previews admitted"
+
+                    Expect.equal doorVerdict CitationVerdict.Disclosable $"{mode} disclosable when previews admitted"
     ]
 
 let tests =

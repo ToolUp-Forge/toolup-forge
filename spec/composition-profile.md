@@ -1,6 +1,6 @@
 # forge composition profile — `server-app-host`
 
-**Profile version 8.26.** forge's evaluator profile of the **App-composition wire specification, format version 1**
+**Profile version 8.27.** forge's evaluator profile of the **App-composition wire specification, format version 1**
 (<https://github.com/Fuaran-Build/fuaran-app-composition-specification>, cited throughout as *core*). Sections §P1–§P9 are **normative** within this profile. §P0 and Appendix P-A
 are not.
 
@@ -47,7 +47,7 @@ Each shape this profile fills in is the core's, cited by its section: the root (
 | | |
 |---|---|
 | Profile identifier | `server-app-host` |
-| Profile version | 8.26 |
+| Profile version | 8.27 |
 | Profile kind | vocabulary (core §8.6) |
 | Core | App-composition wire specification, format version 1 — <https://github.com/Fuaran-Build/fuaran-app-composition-specification> |
 | Core version | 1 |
@@ -930,6 +930,17 @@ unset, it is `to`, which addresses a message as before. No member, token, compos
 is additive: a composition valid at 8.25 encodes byte for byte as before and is valid at 8.26 with the same verdict and
 the same meaning.
 
+**8.26 → 8.27 lets a composition declare which run modes of a published model output each surface admits as a verified figure, additively.**
+Until 8.27 a `modelledFacts` node (§P3.27) declared its backend and whether the assistant had its tools, without saying
+whether a preview model output (`extendedPreview` or `refitPreview`) counted as verified on a published narrative or at
+the chat answer gate. 8.27 adds two optional members on `modelledFacts` (§P3.27), `narrativeRunModes` (default
+`approvedOnly`) and `assistantRunModes` (default `includingPreviews`), over one closed vocabulary (§P2.38,
+`approvedOnly` and `includingPreviews`): `promoted` and `frozen` are approved outputs, admitted under both tokens, while
+`extendedPreview` and `refitPreview` are previews, admitted only under `includingPreviews`. On narratives an unapproved
+preview citation is refused under a named reason, and in chat a verified preview figure carries its run mode on the
+verdict so the surface shows it. No composition rule or refusal class is added. It is additive: a composition valid at
+8.26 encodes byte for byte as before and is valid at 8.27 under the two surface defaults.
+
 ## §P2. Token vocabularies
 
 ### §P2.1 `appRoot.base` — **closed**
@@ -1751,6 +1762,19 @@ names it.
 | `vision` | Takes image input. |
 | `constrainedAnswers` | Constrains an answer to the JSON Schema a call sends. Without it the schema rides the system prompt; either way the host checks the answer against it. |
 | `streaming` | Streams its reply. Without it a call that asks for a stream is served whole. |
+
+A token outside this set is `token-unregistered`.
+
+### §P2.38 `modelledFacts.narrativeRunModes` and `modelledFacts.assistantRunModes` — **closed**
+
+Which run modes of a published model output a surface admits as a verified figure (8.27, §P3.27). A record whose run
+mode is `promoted` or `frozen` is an approved output; one whose run mode is `extendedPreview` or `refitPreview` is a
+preview.
+
+| Token | The surface admits |
+|---|---|
+| `approvedOnly` | Approved outputs (`promoted` and `frozen`) only; a preview figure (`extendedPreview` or `refitPreview`) is refused. The default for `narrativeRunModes`. |
+| `includingPreviews` | Both approved outputs (`promoted` and `frozen`) and previews (`extendedPreview` and `refitPreview`). The default for `assistantRunModes`. |
 
 A token outside this set is `token-unregistered`.
 
@@ -3216,17 +3240,25 @@ that field `None`, and the gate takes no budget path at all. A reservation's lif
 |---|---|---|
 | `backend` | profile token (§P2.33) | OPTIONAL (8.7); absent for `blob` |
 | `assistantTools` | boolean string | OPTIONAL (8.7); absent for `"false"` |
+| `narrativeRunModes` | profile token (§P2.38) | OPTIONAL (8.27); absent for `approvedOnly` |
+| `assistantRunModes` | profile token (§P2.38) | OPTIONAL (8.27); absent for `includingPreviews` |
 
-**Modelled facts** (8.7): the store a host keeps a model's published outputs in, and whether its assistant may read
-them. A child of `appRoot` and a leaf; a composition carries at most one (§P4.1). A published model output is a
-modelled fact — an estimate a statistical or analytical model produced, carrying the model's provenance and how it ran
-— and never an observed fact: the store keeps none of the fact tier's records and the fact tier none of its. A
-composition carrying no `modelledFacts` keeps no modelled fact store, exactly as before 8.7.
+**Modelled facts** (8.7): the store a host keeps a model's published outputs in, whether its assistant may read them,
+and which run modes each surface admits as verified figures (8.27). A child of `appRoot` and a leaf; a composition
+carries at most one (§P4.1). A published model output is a modelled fact — an estimate a statistical or analytical model
+produced, carrying the model's provenance and how it ran — and never an observed fact: the store keeps none of the fact
+tier's records and the fact tier none of its. A composition carrying no `modelledFacts` keeps no modelled fact store,
+exactly as before 8.7.
 
 - `backend` is one of §P2.33's tokens: which store keeps the records. Absent, `blob`.
 - `assistantTools` says whether the host's assistant may read the records. `"true"` gives it tools of their own;
   absent, or `"false"`, it has none, and the records are read only where something else reads them, such as a grounded
   narrative citing one. Tools stand only over model inference (§P4.120) and a fact tier (§P4.121).
+- `narrativeRunModes` is one of §P2.38's tokens: whether published narratives admit approved outputs (`promoted` and
+  `frozen`) alone, or previews (`extendedPreview` and `refitPreview`) besides. Absent, `approvedOnly`.
+- `assistantRunModes` is one of §P2.38's tokens: whether the assistant's answer gate admits previews (`extendedPreview`
+  and `refitPreview`) alongside approved outputs (`promoted` and `frozen`), or approved outputs alone. Absent,
+  `includingPreviews`.
 
 **What it obliges.** A host keeps each published record under its own content address, in the scope it was published
 in, and answers it only in that scope; republishing a stored record changes nothing, and a different record under a
@@ -3236,7 +3268,11 @@ the reference a grounded narrative cites it by, its value as rendered, the model
 uncertainty where the model stated one. Every record is judged for its reader, by its own classification, by the fact
 tier's disclosure gate before it is given, and one the gate withholds is given as its id and the restricting policy,
 never its value. The tools also list the models that published, by version and run mode, naming only the metrics their
-reader may see. Neither tool writes anything.
+reader may see. Neither tool writes anything. At the narrative publication check, a record whose run mode is `promoted`
+or `frozen` is admitted, and one whose run mode is `extendedPreview` or `refitPreview` is refused under a named reason
+naming the reference and the run mode unless `narrativeRunModes` is `includingPreviews`. At the assistant's answer gate,
+a record whose run mode `assistantRunModes` admits verifies with its run mode carried on the verdict (and shown on the
+chat surface when it is a preview), while a preview record under `approvedOnly` does not verify.
 
 **What it reduces to.** On forge the node reduces to `FactsCompose.withModelledFactStore` (`ToolUp.Facts.Server`), the
 store over the composed blob storage. A `backend` of `postgres` reduces, besides, to
@@ -3244,7 +3280,10 @@ store over the composed blob storage. A `backend` of `postgres` reduces, besides
 replaces the blob one in either order, given the connection string the deployment supplies and the sign-in
 `TOOLUP_FACT_STORE_SIGN_IN` selects (§P9.2), and runs in the schema mode `TOOLUP_FACT_STORE_SCHEMA` selects (§P9.2). An `assistantTools` of `"true"`
 reduces to `FactsCompose.withModelledFactTools`, which declares `query_modelled_facts` and `list_modelled_fact_models`
-beside the fact tools; they arm where the model-inference tier composes.
+beside the fact tools; they arm where the model-inference tier composes. `narrativeRunModes` and `assistantRunModes`
+reduce to `FactsCompose.withModelledRunModes` over `ModelledRunModePolicy` (`NarrativeRunModes` and `AssistantRunModes`,
+each `ModelledRunModeAdmission.ApprovedOnly` or `ModelledRunModeAdmission.IncludingPreviews`; absent, both take
+`ModelledRunModePolicy.defaults`).
 
 ### §P3.28 `signedStart`
 

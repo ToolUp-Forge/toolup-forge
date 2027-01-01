@@ -217,6 +217,8 @@ let private tokenSections = [
     "§P2.35 `signedStart.profile`", "signedStart.profile"
     "§P2.36 `signedStart.lowestLevel`", "signedStart.lowestLevel"
     "§P2.37 `selfHostedModel.abilities` element", "selfHostedModel.abilities"
+    "§P2.38 `modelledFacts.narrativeRunModes` and `modelledFacts.assistantRunModes`", "modelledFacts.narrativeRunModes"
+    "§P2.38 `modelledFacts.narrativeRunModes` and `modelledFacts.assistantRunModes`", "modelledFacts.assistantRunModes"
 ]
 
 let documentFindings (p: Profile) : string list = [
@@ -2184,14 +2186,31 @@ let answerGateFindings (p: Profile) (read: string -> JsonElement) : string list 
 /// Whether a `modelledFacts` node gives the assistant its tools: `assistantTools` written `"true"` (§P3.27).
 let private givesTools (n: JsonElement) = str "assistantTools" n = Some "true"
 
-/// §P2.33, as the id of each `modelledFacts` node whose backend is outside the registry's vocabulary. An
-/// absent backend is the default, and one that is not a string is the core's to refuse.
-let private modelledBackendFaults (backends: string list) (doc: JsonElement) : string list = [
-    for n in nodesOfKind "modelledFacts" doc do
-        match str "backend" n with
-        | Some backend when not (List.contains backend backends) -> str "id" n |> Option.defaultValue "?"
-        | _ -> ()
-]
+/// Whether a `modelledFacts` node declares both surface run-mode members (§P3.27).
+let private declaresRunModes (n: JsonElement) =
+    (str "narrativeRunModes" n).IsSome && (str "assistantRunModes" n).IsSome
+
+/// §P2.33 and §P2.38, as the id of each `modelledFacts` node whose backend or surface run-mode token is
+/// outside the registry's vocabulary. An absent member is its default, and one that is not a string is the
+/// core's to refuse.
+let private modelledTokenFaults
+    (backends: string list)
+    (narrativeModes: string list)
+    (assistantModes: string list)
+    (doc: JsonElement)
+    : string list =
+    [
+        for n in nodesOfKind "modelledFacts" doc do
+            for memberName, allowed in
+                [
+                    "backend", backends
+                    "narrativeRunModes", narrativeModes
+                    "assistantRunModes", assistantModes
+                ] do
+                match str memberName n with
+                | Some value when not (List.contains value allowed) -> str "id" n |> Option.defaultValue "?"
+                | _ -> ()
+    ]
 
 /// §P4.120, as the id of each node giving tools in a composition with no model-inference layer.
 let private modelledToolsAiFaults (doc: JsonElement) : string list =
@@ -2220,12 +2239,29 @@ let modelledFactsFindings (p: Profile) (read: string -> JsonElement) : string li
     let backends =
         tokensOf p "modelledFacts.backend" |> Option.bind (prop "tokens") |> strings
 
+    let narrativeModes =
+        tokensOf p "modelledFacts.narrativeRunModes"
+        |> Option.bind (prop "tokens")
+        |> strings
+
+    let assistantModes =
+        tokensOf p "modelledFacts.assistantRunModes"
+        |> Option.bind (prop "tokens")
+        |> strings
+
     let rules = [ "modelled-fact-tools-without-ai"; "modelled-fact-tools-without-tier" ]
     let mutable giving = 0
+    let mutable declaringModes = 0
     let refused = Collections.Generic.HashSet<string>()
 
     if backends.IsEmpty then
         "the registry declares no modelledFacts.backend vocabulary"
+
+    if narrativeModes.IsEmpty then
+        "the registry declares no modelledFacts.narrativeRunModes vocabulary"
+
+    if assistantModes.IsEmpty then
+        "the registry declares no modelledFacts.assistantRunModes vocabulary"
 
     for e in vectorEntries p do
         let id = str "id" e |> Option.defaultValue "?"
@@ -2234,7 +2270,7 @@ let modelledFactsFindings (p: Profile) (read: string -> JsonElement) : string li
 
         let failed =
             [
-                "token-unregistered", modelledBackendFaults backends doc
+                "token-unregistered", modelledTokenFaults backends narrativeModes assistantModes doc
                 "modelled-fact-tools-without-ai", modelledToolsAiFaults doc
                 "modelled-fact-tools-without-tier", modelledToolsTierFaults doc
             ]
@@ -2261,6 +2297,9 @@ let modelledFactsFindings (p: Profile) (read: string -> JsonElement) : string li
             if accepted && nodes |> List.exists givesTools then
                 giving <- giving + 1
 
+            if accepted && nodes |> List.exists declaresRunModes then
+                declaringModes <- declaringModes + 1
+
     let registered = strings (prop "refusalClasses" p.Registry)
 
     for rule in "token-unregistered" :: rules do
@@ -2273,6 +2312,9 @@ let modelledFactsFindings (p: Profile) (read: string -> JsonElement) : string li
 
     if giving = 0 then
         "no accepted vector carries a modelledFacts that gives its tools, so §P3.27 went untested"
+
+    if declaringModes = 0 then
+        "no accepted vector carries a modelledFacts declaring narrativeRunModes and assistantRunModes, so §P3.27's run-mode declarations went untested"
 ]
 
 // ── 3i''. the signer of grounding certificates ───────────────────────
@@ -5825,6 +5867,105 @@ let surfaceFindings (p: Profile) (surface: Surface) : string list = [
         if not (stepTakesFirst tools typeof<ServerApp>) then
             sprintf "modelledFacts.assistantTools %A: it is not a builder taking ServerApp first" (str "member" tools)
 
+    let modelledDefaults =
+        p.Registry
+        |> prop "nodeKinds"
+        |> Option.bind (prop "modelledFacts")
+        |> Option.bind (prop "members")
+        |> Option.map (fun ms -> [
+            for m in ms.EnumerateArray() do
+                match
+                    str "name" m,
+                    prop "presence" m
+                    |> Option.bind (prop "optional")
+                    |> Option.bind (str "default")
+                with
+                | Some name, Some d -> name, d
+                | _ -> ()
+        ])
+        |> Option.defaultValue []
+
+    let boundPolicyFields = ResizeArray<string>()
+
+    for memberName in [ "narrativeRunModes"; "assistantRunModes" ] do
+        let path = "modelledFacts." + memberName
+
+        match modelledMembers |> List.tryFind (fst >> (=) memberName) |> Option.map snd with
+        | None -> sprintf "%s: the surface binding binds nothing" path
+        | Some target ->
+            let bound =
+                prop "tokens" target
+                |> members
+                |> List.choose (fun (k, v) ->
+                    if v.ValueKind = JsonValueKind.String then
+                        Some(k, v.GetString())
+                    else
+                        None)
+
+            yield! both path ("the registry", registryTokens path) ("the surface binding", bound |> List.map fst)
+
+            let absent = str "absent" target
+
+            match List.tryFind (fst >> (=) memberName) modelledDefaults with
+            | Some(_, d) when absent <> (bound |> List.tryFind (fst >> (=) d) |> Option.map snd) ->
+                sprintf
+                    "%s: an absent member means %s, and the absent case %A is not the case %s reduces to"
+                    path
+                    d
+                    absent
+                    d
+            | None -> sprintf "%s: the registry states no default for an absent member" path
+            | _ -> ()
+
+            match
+                resolveType
+                    (str "assembly" target |> Option.defaultValue "?")
+                    (str "type" target |> Option.defaultValue "?")
+            with
+            | Error msg -> sprintf "%s: %s" path msg
+            | Ok t when not (FSharpType.IsUnion t) -> sprintf "%s: %s is not a union" path t.FullName
+            | Ok t ->
+                yield!
+                    both
+                        (path + " values")
+                        (t.Name, FSharpType.GetUnionCases t |> Array.map _.Name |> List.ofArray)
+                        ("the surface binding", bound |> List.map snd)
+
+            match prop "field" target with
+            | None -> sprintf "%s: the surface binding names no policy field" path
+            | Some field ->
+                yield! resolveTarget (path + ".field") field
+                str "member" field |> Option.iter boundPolicyFields.Add
+
+    match modelledBinding |> Option.bind (prop "runModes") with
+    | None -> "modelledFacts.runModes: the surface binding names no policy record and builder"
+    | Some runModes ->
+        match
+            resolveType
+                (str "assembly" runModes |> Option.defaultValue "?")
+                (str "type" runModes |> Option.defaultValue "?")
+        with
+        | Error msg -> sprintf "modelledFacts.runModes: %s" msg
+        | Ok policyType when not (FSharpType.IsRecord policyType) ->
+            sprintf "modelledFacts.runModes: %s is not a record" policyType.FullName
+        | Ok policyType ->
+            yield!
+                both
+                    "ModelledRunModePolicy fields"
+                    (policyType.Name, FSharpType.GetRecordFields policyType |> Array.map _.Name |> List.ofArray)
+                    ("the surface binding", List.ofSeq boundPolicyFields)
+
+            match prop "builder" runModes with
+            | None -> "modelledFacts.runModes: the surface binding names no builder"
+            | Some builder ->
+                yield! resolveTarget "modelledFacts.runModes.builder" builder
+
+                if not (stepTakesFirst builder policyType && returnsApp builder) then
+                    sprintf
+                        "modelledFacts.runModes.builder %A: it is not a builder taking %s first and returning ServerApp"
+                        (str "member" builder)
+                        policyType.Name
+
     let modelledSteps = modelledBinding |> Option.bind (prop "compose")
 
     let modelledStepList =
@@ -7658,6 +7799,19 @@ let tests =
                 surfaceFindings
                     (withBinding (fun t -> t.Replace("\"since\": \"profile 8.7;", "\"since\": \"profile 99.0;")))
                     surface
+                "a modelled-facts run-modes builder that is not there",
+                surfaceFindings
+                    (withBinding (fun t ->
+                        t.Replace("\"member\": \"withModelledRunModes\"", "\"member\": \"withPlantedRunModes\"")))
+                    surface
+                "a modelled-facts run-mode token the registry does not carry",
+                surfaceFindings
+                    (withBinding (fun t ->
+                        t.Replace(
+                            "\"includingPreviews\": \"IncludingPreviews\"",
+                            "\"draftOnly\": \"IncludingPreviews\""
+                        )))
+                    surface
                 "a forecasts compose step brought by a later profile",
                 surfaceFindings
                     (withBinding (fun t -> t.Replace("\"since\": \"profile 7.18;", "\"since\": \"profile 99.0;")))
@@ -7890,6 +8044,8 @@ let tests =
                 modelledFactsFindings
                     (registryWith "\"modelled-fact-tools-without-tier\"" "\"planted-class\"")
                     (readVector p)
+                "the run-modes vector's narrativeRunModes dropped",
+                modelledWith "modelled-facts-run-modes" "\"narrativeRunModes\":\"includingPreviews\"," ""
                 "the accepted signer without a fact tier",
                 signerWith "artefact-signer" "\"EnabledFactStore\"" "\"NoFactStore\""
                 "the accepted signer selected twice",

@@ -115,6 +115,10 @@ type GroundingResolution =
     /// A declared forecast that holds: the points a span may state, and what
     /// each must be stated with.
     | GroundingForecast of statement: ForecastStatement
+    /// A published model output (`mfact:`) whose run mode is not admitted on
+    /// this surface (`extendedPreview` or `refitPreview` when only approved
+    /// outputs are admitted).
+    | GroundingUnapprovedRunMode of runMode: string
 
 /// The tunable half of the gate. Deliberately small: what a number IS may
 /// vary by language; what a grounded number must be does not.
@@ -1291,6 +1295,9 @@ module NarrativeGrounding =
             | GroundingUnresolved -> [ offence loc claim (UnresolvedReference reference) ]
             | GroundingUnregisteredKind kind -> [ offence loc claim (UnregisteredReferenceKind(kind, reference)) ]
             | GroundingWithheld policyRef -> [ offence loc claim (UndisclosableReference(reference, policyRef)) ]
+            | GroundingUnapprovedRunMode runMode -> [
+                offence loc claim (UnapprovedModelledRunMode(reference, runMode))
+              ]
             | GroundingSuperseded head -> [ offence loc claim (SupersededReference(reference, head)) ]
             | GroundingForecast statement -> judgeForecast (offence loc claim) reference stated statement
             | GroundingCurrent(renderings, value, asFraction) ->
@@ -1699,7 +1706,16 @@ type FactNarrativeGroundingGate
                 let _, id = NarrativeGrounding.referenceKind reference
                 let! check = modelled.Recheck(scope, principal, surface, id)
 
+                let admittedRunModes =
+                    match box modelled with
+                    | :? IModelledFactCitationRunModes as policy -> policy.AdmittedRunModes
+                    | _ -> ModelledRunModePolicy.defaults.NarrativeRunModes
+
                 match check with
+                | ModelledFactCitationHolds fact when
+                    not (ModelledRunModeAdmission.admits admittedRunModes fact.Model.RunMode)
+                    ->
+                    return reference, GroundingUnapprovedRunMode(ModelRunMode.code fact.Model.RunMode), None
                 | ModelledFactCitationHolds fact ->
                     let rendering, value, asFraction = figureOf fact.Metric fact.Value
                     return reference, GroundingCurrent([ rendering ], value, asFraction), Some(fact, rendering)
@@ -1813,6 +1829,7 @@ type FactNarrativeGroundingGate
         | GroundingCurrent _
         | GroundingForecast _ -> CitationVerdict.Disclosable
         | GroundingWithheld policyRef -> CitationVerdict.Withheld policyRef
+        | GroundingUnapprovedRunMode _ -> CitationVerdict.Unresolved
         | GroundingSuperseded _ -> CitationVerdict.Superseded
         | GroundingUnresolved -> CitationVerdict.Unresolved
         | GroundingUnregisteredKind kind -> CitationVerdict.KindUncomposed kind

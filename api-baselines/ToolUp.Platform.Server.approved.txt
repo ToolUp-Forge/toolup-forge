@@ -3582,6 +3582,8 @@ ToolUp.Platform.Compose.ILifecycleLock.Acquire(System.String) : Microsoft.FSharp
 ToolUp.Platform.Compose.ILifecycleSummaryStore (interface)
 ToolUp.Platform.Compose.ILifecycleSummaryStore.GetLast(System.String) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.LifecycleSummary]]
 ToolUp.Platform.Compose.ILifecycleSummaryStore.SetLast(System.String, ToolUp.Platform.LifecycleSummary) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Core.Unit]
+ToolUp.Platform.Compose.IModelledCitableReferenceKind (interface)
+ToolUp.Platform.Compose.IModelledCitableReferenceKind.ResolveWithRunModeIn(ToolUp.Platform.ResolvedScope, System.String, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[System.Tuple`2[ToolUp.Platform.Compose.CitableReferenceResolution, Microsoft.FSharp.Core.FSharpOption`1[System.String]]]
 ToolUp.Platform.Compose.IModuleCertificationVerifier (interface)
 ToolUp.Platform.Compose.IModuleCertificationVerifier.VerifyCertification(System.String, ToolUp.Platform.Compose.ModuleSurface, ToolUp.Platform.ModuleCertificationStamp) : ToolUp.Platform.BindingOutcome
 ToolUp.Platform.Compose.INarrativeGroundingGate (interface)

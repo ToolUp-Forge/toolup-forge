@@ -111,6 +111,9 @@ let private classifierTests =
                 KnowledgeGroundsNoFigure "knowledge:policies/doc@1#0",
                 "desk limit = 250,000",
                 NarrativeOffenceClass.UnreferencedNumber
+                UnapprovedModelledRunMode("mfact:4c10", "refitPreview"),
+                "Modelled revenue = 1.25m",
+                NarrativeOffenceClass.Withheld
             ]
 
             for reason, claim, expected in table do
@@ -132,6 +135,7 @@ let private classifierTests =
                 MisstatedValue("f-rev", "1,200", "1,250")
                 IncompleteForecast("fcst:trend", [ "interval" ])
                 KnowledgeGroundsNoFigure "knowledge:policies/doc@1#0"
+                UnapprovedModelledRunMode("mfact:4c10", "refitPreview")
             ]
 
             for reason in reasons do

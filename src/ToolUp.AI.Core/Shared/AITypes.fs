@@ -108,6 +108,11 @@ type AdmissionClass =
     /// The value of a reference of a kind the deployment registered, which a
     /// tool returned in the turn and which resolved current.
     | CitableReference of reference: string
+    /// The value of a published model output (`mfact:`) a tool returned in the
+    /// turn, which resolved current under the surface's admitted run modes,
+    /// carrying the cited reference and the record's run-mode wire code
+    /// (`"promoted"`, `"frozen"`, `"extendedPreview"` or `"refitPreview"`).
+    | ModelledReference of reference: string * runMode: string
     /// A comparison the gate re-derived from two Facts in scope: of one
     /// metric, or a ratio of two.
     | DeclaredComparison of comparison: ComparisonKind
@@ -148,6 +153,7 @@ module AdmissionClass =
         | GroundedValue -> "grounded-value"
         | DerivedTotal -> "derived-total"
         | CitableReference _ -> "citable-reference"
+        | ModelledReference(_, runMode) -> "modelled-reference:" + runMode
         | DeclaredComparison ComparisonKind.Difference -> "comparison:difference"
         | DeclaredComparison ComparisonKind.PercentageChange -> "comparison:percentage-change"
         | DeclaredComparison ComparisonKind.Ratio -> "comparison:ratio"
@@ -202,7 +208,8 @@ module NumberVerificationClass =
     let tryOfAdmission (admission: AdmissionClass) : NumberVerificationClass option =
         match admission with
         | GroundedValue
-        | CitableReference _ -> Some NumberVerificationClass.FactVerified
+        | CitableReference _
+        | ModelledReference _ -> Some NumberVerificationClass.FactVerified
         | DerivedTotal
         | DeclaredComparison _ -> Some NumberVerificationClass.CalculationVerified
         | DocumentCitation chunkId -> Some(NumberVerificationClass.DocumentAttributed chunkId)
@@ -270,6 +277,41 @@ module AnswerVerification =
             match n.AdmittedBy with
             | Some(DocumentCitation chunkId) when not (String.IsNullOrEmpty chunkId) -> Some chunkId
             | _ -> None)
+        |> List.distinct
+
+    /// Whether a run-mode wire code names a preview model run
+    /// (`"extendedPreview"` or `"refitPreview"`). `"promoted"` and `"frozen"`
+    /// are approved outputs.
+    let isPreviewModelRunMode (runMode: string) : bool =
+        runMode = "extendedPreview" || runMode = "refitPreview"
+
+    /// Verified tokens in `verification` admitted by a preview model output
+    /// (`ModelledReference` with run mode `"extendedPreview"` or
+    /// `"refitPreview"`), paired with their reference and run-mode code.
+    let previewModelled (verification: AnswerVerification) : (VerifiedNumber * string * string) list =
+        let numbers =
+            if isNull (box verification.Numbers) then
+                []
+            else
+                verification.Numbers
+
+        numbers
+        |> List.choose (fun n ->
+            match n.Verdict, n.AdmittedBy with
+            | NumberVerified, Some(ModelledReference(reference, runMode)) when isPreviewModelRunMode runMode ->
+                Some(n, reference, runMode)
+            | _ -> None)
+
+    /// Whether `verification` contains at least one verified figure from a
+    /// preview model run (`"extendedPreview"` or `"refitPreview"`).
+    let hasPreviewModelled (verification: AnswerVerification) : bool =
+        not (List.isEmpty (previewModelled verification))
+
+    /// Distinct preview run-mode codes (`"extendedPreview"`, `"refitPreview"`)
+    /// carried by verified modelled tokens in `verification`, in answer order.
+    let previewModelledRunModes (verification: AnswerVerification) : string list =
+        previewModelled verification
+        |> List.map (fun (_, _, runMode) -> runMode)
         |> List.distinct
 
 /// A single message in a conversation
