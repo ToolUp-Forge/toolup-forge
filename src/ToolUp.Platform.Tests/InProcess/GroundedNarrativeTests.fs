@@ -5419,6 +5419,16 @@ let keyPositionTests =
                 1
                 "a trailing run of its members"
 
+            Expect.equal
+                (keyedPass [ row "tea > House Blend 500g Tin" houseBlend ] |> List.length)
+                1
+                "the same run as a table draws it, spaced"
+
+            Expect.equal
+                (reasonsOf (checkKeys [ row "coffee > House Blend 500g Tin" houseBlend ]))
+                [ UnreferencedNumber ]
+                "a spaced path under another parent names another subject"
+
             let wrong = offencesOf (checkKeys [ row "House Blend 500g Tin" mintTea ])
             Expect.equal (wrong |> List.map _.Reason) [ UnreferencedNumber ] "naming another Fact's subject"
             Expect.stringContains wrong.Head.Location "row 1 › column 1" "refused at the label"
@@ -5563,6 +5573,115 @@ let keyPositionTests =
                         document
                 ))
                 "its days and subjects are keys, and every value cites its Fact"
+        }
+
+        test "subjects that share a last member are labelled by their readable path, the others by their member" {
+            let request (kind: PresentationKind) : PresentationRequest = {
+                Kind = kind
+                TableId = "site-sales"
+                Metrics = [ "revenue" ]
+                SubjectPrefix = []
+                SubjectLevel = None
+                Period = PresentationPeriod.Ending(day 5, 1)
+                CompareTo = None
+                Title = None
+                Annotations = []
+                View = None
+            }
+
+            let point (key: string) (path: string list) : FactSeriesPoint = {
+                seriesPoint key (day 5) false with
+                    Subject = key
+                    SubjectPath = path
+            }
+
+            let elementsOf (kind: PresentationKind) (points: FactSeriesPoint list) =
+                let series: FactSeries = {
+                    TableId = "site-sales"
+                    Metric = "revenue"
+                    SubjectPrefix = []
+                    SubjectLevel = "country"
+                    PeriodFrom = day 5
+                    PeriodTo = day 6
+                    DisplayFormat = ""
+                    RollUp = ""
+                    Points = points
+                    MaxPoints = 100
+                    WithheldCount = 0
+                    Withheld = []
+                    View = None
+                    Grain = FactPeriodGrain.Native
+                }
+
+                match PresentationNarrative.draw (request kind) [ series ] with
+                | Ok elements -> elements
+                | Error why -> failtestf "the table must draw: %s" why
+
+            let tableOf (kind: PresentationKind) (points: FactSeriesPoint list) =
+                match tablesIn (elementsOf kind points) with
+                | [ table ] -> table
+                | other -> failtestf "expected one table, got %A" other
+
+            let rowLabels (points: FactSeriesPoint list) =
+                tableOf PresentationKind.Table points
+                |> snd
+                |> List.map (function
+                    | [ InlineSpan.Text label ] :: _ -> label
+                    | other -> failtestf "unexpected row %A" other)
+
+            let shared = [
+                point "sales.site/A>UK" [ "A"; "UK" ]
+                point "sales.site/B>UK" [ "B"; "UK" ]
+                point "sales.site/A>France" [ "A"; "France" ]
+            ]
+
+            Expect.equal
+                (rowLabels shared)
+                [ "A > UK"; "B > UK"; "France" ]
+                "a shared member by its path, never by a key"
+
+            Expect.equal
+                (tableOf PresentationKind.Trend shared |> fst |> List.map fst)
+                [ "day"; "A > UK"; "B > UK"; "France" ]
+                "a trend's columns alike"
+
+            Expect.equal
+                (rowLabels [
+                    point "x/A>UK" [ "A"; "UK" ]
+                    point "y/A>UK" [ "A"; "UK" ]
+                    point "z/B>UK" [ "B"; "UK" ]
+                ])
+                [ "x/A>UK"; "y/A>UK"; "B > UK" ]
+                "a path two subjects share tells them apart no better, so each keeps its key"
+
+            Expect.equal
+                (rowLabels [ point "UK" []; point "x/A>UK" [ "A"; "UK" ] ])
+                [ "UK"; "A > UK" ]
+                "a subject with no path keeps its key"
+
+            // A label carrying a digit passes only as the name of the cited
+            // Fact's subject, so the gate must read the path as drawn.
+            let numbered = [
+                point "sales.site/A>Store 12" [ "A"; "Store 12" ]
+                point "sales.site/B>Store 12" [ "B"; "Store 12" ]
+            ]
+
+            let subjects = numbered |> List.map (fun p -> p.FactId, p.Subject) |> Map.ofList
+
+            let verdict =
+                NarrativeGrounding.checkWith
+                    NarrativeGrounding.defaultPolicy
+                    (fun reference ->
+                        if subjects.ContainsKey reference then
+                            GroundingCurrent([ "100" ], Some 100m, false)
+                        else
+                            GroundingUnresolved)
+                    subjects.TryFind
+                    GroundingCheckOptions.none
+                    (docOf (elementsOf PresentationKind.Table numbered))
+
+            Expect.equal (rowLabels numbered) [ "A > Store 12"; "B > Store 12" ] "a numbered member by its path"
+            Expect.isTrue (NarrativeGroundingVerdict.isGrounded verdict) "and the gate reads it as the row's subject"
         }
 
         test "a requested trend renders through the fact-tier gate and the run publishes it" {
