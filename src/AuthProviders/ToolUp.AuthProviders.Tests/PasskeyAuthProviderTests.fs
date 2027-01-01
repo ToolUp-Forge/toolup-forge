@@ -117,6 +117,97 @@ let private assertPending: PendingChallenge = {
     ExpiresAt = DateTime.UtcNow.AddMinutes 5.0
 }
 
+/// A blob store over `inner` that records every call it is asked to make and
+/// fails the ones `fails` names, so a test can say which blobs an operation
+/// read and what it does when one of them cannot be read or written.
+type private RecordingBlobStorage(inner: BlobStorage.IBlobStorage) =
+    let calls = System.Collections.Concurrent.ConcurrentQueue<string * string>()
+    let record verb name = calls.Enqueue((verb, name))
+
+    /// The verb and blob name of each call that fails.
+    member val Fails: string -> string -> bool = (fun _ _ -> false) with get, set
+    member _.Calls = List.ofSeq calls
+    member _.Forget() = calls.Clear()
+
+    interface BlobStorage.IBlobStorage with
+        member this.Upload(container, blobName, content) =
+            record "upload" blobName
+
+            if this.Fails "upload" blobName then
+                async.Return(Error "simulated storage write failure")
+            else
+                inner.Upload(container, blobName, content)
+
+        member this.Download(container, blobName) =
+            record "download" blobName
+
+            if this.Fails "download" blobName then
+                async.Return(Error "simulated storage read failure")
+            else
+                inner.Download(container, blobName)
+
+        member this.Delete(container, blobName) =
+            record "delete" blobName
+
+            if this.Fails "delete" blobName then
+                async.Return(Error "simulated storage delete failure")
+            else
+                inner.Delete(container, blobName)
+
+        member _.List(container, prefix) =
+            record "list" prefix
+            inner.List(container, prefix)
+
+        member _.Exists(container, blobName) =
+            record "exists" blobName
+            inner.Exists(container, blobName)
+
+        member _.GetMetadata(container, blobName) = inner.GetMetadata(container, blobName)
+
+        member _.DownloadRange(container, blobName, offset, length) =
+            inner.DownloadRange(container, blobName, offset, length)
+
+        member _.CanComposeFrom = inner.CanComposeFrom
+
+        member _.ComposeFrom(container, target, sources) =
+            inner.ComposeFrom(container, target, sources)
+
+        member _.Erase(container, prefix, policy, dryRun) =
+            inner.Erase(container, prefix, policy, dryRun)
+
+/// A stored passkey of `userId` whose credential id is the bytes of `id`.
+let private passkeyOf (userId: string) (id: string) : PasskeyCredentialRecord = {
+    CredentialId = Base64Url.encode (Text.Encoding.UTF8.GetBytes id)
+    PublicKey = Base64Url.encode [| 7uy |]
+    SignCount = 2u
+    UserHandle = userHandleFor userId
+    UserId = UserId userId
+    DisplayName = userId
+    Email = Option<string>.None
+    Transports = []
+    CreatedAt = DateTime.UtcNow
+}
+
+let private saveAll (creds: PasskeyCredentialStore) (records: PasskeyCredentialRecord list) = async {
+    for record in records do
+        let! saved = creds.Save record
+        Expect.isOk saved "the passkey is stored"
+}
+
+/// Delete every passkey blob that is not a credential record: what a store
+/// written before the per-user index existed holds.
+let private forgetIndex (blobs: BlobStorage.IBlobStorage) = async {
+    let! names = blobs.List(PasskeyConfig.PlatformContainer, "auth/")
+
+    for name in names do
+        if not (name.StartsWith(PasskeyConfig.CredentialBlobPrefix, StringComparison.Ordinal)) then
+            let! _ = blobs.Delete(PasskeyConfig.PlatformContainer, name)
+            ()
+}
+
+let private idsOf (records: PasskeyCredentialRecord list) =
+    records |> List.map _.CredentialId |> List.sort
+
 // ─── Tests ───────────────────────────────────────────────────────────
 
 [<Tests>]
@@ -366,6 +457,292 @@ let tests =
             store.Put("live", live)
             Expect.isSome (store.TryTake "live") "a live challenge is returned"
             Expect.isNone (store.TryTake "live") "a challenge is single-use (consumed on first take)"
+
+        // ── sign-in begin tells an unauthenticated caller nothing ──
+        testCaseAsync "assertion begin answers every username alike, and reads no store to do it"
+        <| async {
+            let blobs = RecordingBlobStorage(blobStore ())
+            let creds = PasskeyCredentialStore blobs
+            do! saveAll creds [ passkeyOf "alice" "alice-key" ]
+            blobs.Forget()
+
+            let pending = System.Collections.Generic.List<PendingChallenge>()
+
+            let challenges =
+                { new IPasskeyChallengeStore with
+                    member _.Put(_, challenge) = pending.Add challenge
+                    member _.TryTake _ = None
+                }
+
+            let fido = buildFido2 baseConfig
+
+            // The options as the caller sees them, without the one value that
+            // is random on every call.
+            let begin' username = async {
+                match! beginAssertion fido creds challenges baseConfig username with
+                | Error e -> return failtestf "begin refused %A: %s" username e
+                | Ok response ->
+                    let options = Text.Json.Nodes.JsonNode.Parse(response.OptionsJson).AsObject()
+                    Expect.isTrue (options.Remove "challenge") "the options carry a challenge"
+                    return options.ToJsonString()
+            }
+
+            let! enrolled = begin' (Some "alice")
+
+            Expect.isFalse
+                (enrolled.Contains (passkeyOf "alice" "alice-key").CredentialId)
+                "an enrolled user's credential id is not disclosed"
+
+            for username in
+                [
+                    Some "nobody"
+                    Option<string>.None
+                    Some ""
+                    Some "../not/an/id"
+                    Some(String('x', 100_000))
+                ] do
+                let! other = begin' username
+                Expect.equal other enrolled "an unknown, absent or malformed username reads as an enrolled one"
+
+            Expect.isEmpty blobs.Calls "the answer comes from no lookup, so its timing carries nothing either"
+
+            for challenge in pending do
+                Expect.isNone challenge.Username "the caller's text is not held while the challenge is pending"
+        }
+
+        testCaseAsync "registration asks for a discoverable passkey, the only kind sign-in can find"
+        <| async {
+            let creds = PasskeyCredentialStore(blobStore ())
+            do! saveAll creds [ passkeyOf "alice" "alice-key"; passkeyOf "bob" "bob-key" ]
+
+            let! begun =
+                beginRegistration
+                    (buildFido2 baseConfig)
+                    creds
+                    (InMemoryPasskeyChallengeStore())
+                    baseConfig
+                    ExistingSession
+                    Option<string>.None
+                    {
+                        UserId = UserId "alice"
+                        DisplayName = "Alice"
+                        Email = Option<string>.None
+                    }
+
+            match begun with
+            | Error e -> failtestf "registration begin refused: %s" e
+            | Ok response ->
+                let options = Text.Json.Nodes.JsonNode.Parse response.OptionsJson
+                let selection = options["authenticatorSelection"]
+                Expect.equal (selection["residentKey"].GetValue<string>()) "required" "a discoverable key is required"
+
+                let excluded = [
+                    for descriptor in options["excludeCredentials"].AsArray() -> descriptor["id"].GetValue<string>()
+                ]
+
+                Expect.equal
+                    excluded
+                    [ (passkeyOf "alice" "alice-key").CredentialId ]
+                    "the user's own passkeys, and nobody else's, are excluded"
+        }
+
+        // ── the per-user index ──
+        testCaseAsync "a user's passkeys are found through the index, without reading anyone else's"
+        <| async {
+            let blobs = RecordingBlobStorage(blobStore ())
+            let creds = PasskeyCredentialStore blobs
+
+            do!
+                saveAll creds [
+                    for n in 1..40 do
+                        passkeyOf $"user-{n}" $"key-{n}"
+
+                    passkeyOf "alice" "alice-1"
+                    passkeyOf "alice" "alice-2"
+                ]
+
+            // The first read over a store settles its index once.
+            let! _ = creds.ListByUserId "alice"
+            blobs.Forget()
+
+            // A second instance stands for another replica, or a restart.
+            let! found = PasskeyCredentialStore(blobs).ListByUserId "alice"
+
+            Expect.equal
+                (idsOf found)
+                (idsOf [ passkeyOf "alice" "alice-1"; passkeyOf "alice" "alice-2" ])
+                "both of the user's passkeys"
+
+            Expect.isEmpty
+                (blobs.Calls
+                 |> List.filter (fun (verb, name) -> verb = "list" && name = PasskeyConfig.CredentialBlobPrefix))
+                "the credential blobs are never listed"
+
+            Expect.equal
+                (blobs.Calls |> List.filter (fun (verb, _) -> verb = "download") |> List.length)
+                2
+                "and only the user's own are read"
+
+            let! removed = creds.Remove (passkeyOf "alice" "alice-1").CredentialId
+            Expect.isOk removed "a passkey is revoked"
+            let! left = creds.ListByUserId "alice"
+            Expect.equal (idsOf left) (idsOf [ passkeyOf "alice" "alice-2" ]) "and is no longer listed"
+
+            let! entries = (blobs :> BlobStorage.IBlobStorage).List(PasskeyConfig.PlatformContainer, "auth/")
+
+            Expect.isEmpty
+                (entries
+                 |> List.filter (fun name -> name.Contains (passkeyOf "alice" "alice-1").CredentialId))
+                "nor is its index entry left behind"
+        }
+
+        testCaseAsync "passkeys stored before the index are indexed once, so their user still reads as enrolled"
+        <| async {
+            let blobs = RecordingBlobStorage(blobStore ())
+            do! saveAll (PasskeyCredentialStore blobs) [ passkeyOf "alice" "alice-key"; passkeyOf "bob" "bob-key" ]
+            do! forgetIndex blobs
+
+            let creds = PasskeyCredentialStore blobs
+            let! nobody = creds.ListByUserId "carol"
+            Expect.isEmpty nobody "a new id holds none"
+
+            blobs.Forget()
+
+            let! alice = creds.ListByUserId "alice"
+            let! bob = creds.ListByUserId "bob"
+            Expect.equal (idsOf alice) (idsOf [ passkeyOf "alice" "alice-key" ]) "an older passkey is still its user's"
+            Expect.equal (idsOf bob) (idsOf [ passkeyOf "bob" "bob-key" ]) "every user's, not only the one asked for"
+
+            Expect.isEmpty
+                (blobs.Calls
+                 |> List.filter (fun (verb, name) -> verb = "list" && name = PasskeyConfig.CredentialBlobPrefix))
+                "one read indexed the whole store"
+        }
+
+        testCaseAsync "an index that could not be completed is not trusted, and is tried again"
+        <| async {
+            let aliceKey = (passkeyOf "alice" "alice-key").CredentialId
+
+            for verb, isFailing in
+                [
+                    "download", (fun (name: string) -> name.Contains aliceKey)
+                    "upload", (fun (name: string) -> name.Contains aliceKey)
+                ] do
+                let blobs = RecordingBlobStorage(blobStore ())
+
+                do! saveAll (PasskeyCredentialStore blobs) [ passkeyOf "alice" "alice-key"; passkeyOf "bob" "bob-key" ]
+
+                do! forgetIndex blobs
+                let creds = PasskeyCredentialStore blobs
+
+                blobs.Fails <- fun v name -> v = verb && isFailing name
+                let! bob = creds.ListByUserId "bob"
+                Expect.equal bob.Length 1 $"a failed {verb} of one passkey does not hide another's"
+
+                blobs.Fails <- fun _ _ -> false
+                let! alice = creds.ListByUserId "alice"
+                Expect.equal (idsOf alice) [ aliceKey ] $"after a failed {verb} the older passkey is still found"
+        }
+
+        testCaseAsync "a passkey is never stored without its index entry"
+        <| async {
+            let blobs = RecordingBlobStorage(blobStore ())
+            let creds = PasskeyCredentialStore blobs
+            let record = passkeyOf "alice" "alice-key"
+
+            blobs.Fails <-
+                fun verb name ->
+                    verb = "upload"
+                    && not (name.StartsWith(PasskeyConfig.CredentialBlobPrefix, StringComparison.Ordinal))
+
+            let! saved = creds.Save record
+            Expect.isError saved "the save is refused"
+            let! stored = creds.Exists record.CredentialId
+            Expect.isFalse stored "and nothing is stored that a lookup by user would miss"
+        }
+
+        testCaseAsync "a revocation that leaves its index entry behind says so, and the passkey is gone"
+        <| async {
+            let blobs = RecordingBlobStorage(blobStore ())
+            let creds = PasskeyCredentialStore blobs
+            let record = passkeyOf "alice" "alice-key"
+            do! saveAll creds [ record ]
+            let! _ = creds.ListByUserId "alice"
+
+            blobs.Fails <-
+                fun verb name ->
+                    verb = "delete"
+                    && not (name.StartsWith(PasskeyConfig.CredentialBlobPrefix, StringComparison.Ordinal))
+
+            match! creds.Remove record.CredentialId with
+            | Ok() -> failtest "the entry left behind was not reported"
+            | Error e -> Expect.stringContains e record.CredentialId "the error names the entry to delete"
+
+            let! exists = creds.Exists record.CredentialId
+            Expect.isFalse exists "the passkey is revoked"
+            let! left = creds.ListByUserId "alice"
+            Expect.isEmpty left "and the entry left behind lists nothing"
+            let! again = creds.Remove record.CredentialId
+            Expect.isOk again "a retry has nothing left to revoke"
+        }
+
+        testCaseAsync "an indexed passkey the store cannot read is a failure, not an unenrolled user"
+        <| async {
+            let blobs = RecordingBlobStorage(blobStore ())
+            let creds = PasskeyCredentialStore blobs
+            do! saveAll creds [ passkeyOf "alice" "alice-key" ]
+            let! _ = creds.ListByUserId "alice"
+
+            blobs.Fails <- fun verb _ -> verb = "download"
+            let! outcome = creds.ListByUserId "alice" |> Async.Catch
+
+            match outcome with
+            | Choice1Of2 found -> failtestf "a user holding a passkey read as holding %d" found.Length
+            | Choice2Of2 ex -> Expect.stringContains ex.Message "simulated storage read failure" "the store's reason"
+        }
+
+        // ── the challenge store under load ──
+        testCase "a flood of begun ceremonies is held to a fixed number, oldest dropped first"
+        <| fun _ ->
+            let store = InMemoryPasskeyChallengeStore() :> IPasskeyChallengeStore
+            let flood = 50_000
+
+            for n in 1..flood do
+                store.Put(string n, assertPending)
+
+            Expect.isNone (store.TryTake "1") "the oldest challenge made room"
+
+            let held = [ 1..flood ] |> List.filter (fun n -> (store.TryTake(string n)).IsSome)
+
+            Expect.isLessThan held.Length (flood / 2) "far fewer are held than were begun"
+            Expect.isGreaterThan held.Length 1_000 "and enough for the ceremonies a deployment has in flight"
+            Expect.equal held [ flood - held.Length + 1 .. flood ] "exactly the newest ones"
+
+        testCase "finished, expired and replaced challenges leave room for live ones"
+        <| fun _ ->
+            let store = InMemoryPasskeyChallengeStore() :> IPasskeyChallengeStore
+            store.Put("waiting", assertPending)
+
+            for n in 1..50_000 do
+                store.Put(string n, assertPending)
+                Expect.isTrue (store.TryTake(string n)).IsSome "a completed ceremony takes its challenge"
+
+            for _ in 1..50_000 do
+                store.Put("replaced", assertPending)
+
+            Expect.isSome (store.TryTake "waiting") "none of that traffic displaced a ceremony still in progress"
+
+            let expired = {
+                assertPending with
+                    ExpiresAt = DateTime.UtcNow.AddSeconds -1.0
+            }
+
+            for n in 1..50_000 do
+                store.Put(string n, expired)
+
+            store.Put("live", assertPending)
+            Expect.isNone (store.TryTake "50000") "an expired challenge is not returned"
+            Expect.isSome (store.TryTake "live") "a live one is"
 
         // ── 443.A — session token is the StaticJwt shape ──
         testCaseAsync "minted session token validates through StaticJwtAuthProvider"

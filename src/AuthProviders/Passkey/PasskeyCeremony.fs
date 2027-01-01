@@ -10,7 +10,6 @@ open System.Text.Json
 open Fido2NetLib
 open Fido2NetLib.Objects
 open ToolUp.Platform
-open ToolUp.Platform.Auth
 open ToolUp.AuthProviders.Passkey.PasskeyTypes
 open ToolUp.AuthProviders.Passkey.PasskeyStores
 open ToolUp.AuthProviders.Passkey.PasskeyRegistrationPolicy
@@ -90,9 +89,11 @@ let beginRegistration
             let! existing = creds.ListByUserId identity.UserId.Value
             let excludeCredentials = ResizeArray(existing |> List.map descriptorFor)
 
+            // Sign-in names no credentials, so only a discoverable passkey
+            // can answer it; one enrolled as anything else could never be used.
             let selection =
                 AuthenticatorSelection(
-                    ResidentKey = ResidentKeyRequirement.Preferred,
+                    ResidentKey = ResidentKeyRequirement.Required,
                     UserVerification = userVerificationOf config
                 )
 
@@ -201,33 +202,23 @@ let completeRegistration
 
 // ─── Assertion ───────────────────────────────────────────────────────
 
-/// Begin assertion — build `AssertionOptions`. When `username` is
-/// supplied, `allowCredentials` is scoped to that user's enrolled
-/// credentials; omit it for a discoverable-credential (usernameless)
-/// flow.
+/// Begin assertion — build `AssertionOptions` for a discoverable passkey.
+/// The caller is unauthenticated, so the answer depends on nothing it sent
+/// and on no stored state: `allowCredentials` is always empty, and neither
+/// the credential store nor the username is read. The authenticator names
+/// the credential at completion, and the credential names its user.
 let beginAssertion
     (fido: IFido2)
-    (creds: PasskeyCredentialStore)
+    (_creds: PasskeyCredentialStore)
     (challenges: IPasskeyChallengeStore)
     (config: PasskeyConfig)
-    (username: string option)
+    (_username: string option)
     : Async<Result<CeremonyOptionsResponse, string>> =
     async {
         try
-            let! allowed = async {
-                match username with
-                | Some u when u <> "" ->
-                    match IdentitySanitiser.sanitiseScopeId u with
-                    | Ok userId ->
-                        let! records = creds.ListByUserId userId
-                        return records |> List.map descriptorFor
-                    | Error _ -> return []
-                | _ -> return []
-            }
-
             let assertionParams =
                 GetAssertionOptionsParams(
-                    AllowedCredentials = ResizeArray(allowed),
+                    AllowedCredentials = ResizeArray<PublicKeyCredentialDescriptor>(),
                     UserVerification = System.Nullable(userVerificationOf config)
                 )
 
@@ -241,7 +232,7 @@ let beginAssertion
                 UserHandle = Option<string>.None
                 DisplayName = Option<string>.None
                 Email = Option<string>.None
-                Username = username
+                Username = Option<string>.None
                 Grant = Option<string>.None
                 InviteToken = Option<string>.None
                 ExpiresAt = DateTime.UtcNow.AddSeconds(float config.ChallengeTtlSeconds)

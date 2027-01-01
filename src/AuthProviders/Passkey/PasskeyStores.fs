@@ -4,7 +4,7 @@
 module ToolUp.AuthProviders.Passkey.PasskeyStores
 
 open System
-open System.Collections.Concurrent
+open System.Collections.Generic
 open System.Security.Cryptography
 open System.Text.Json
 open ToolUp.Platform
@@ -64,39 +64,86 @@ type IPasskeyChallengeStore =
     /// expired challenge — all indistinguishable to the caller.
     abstract TryTake: challengeId: string -> PendingChallenge option
 
-/// In-memory single-instance default. Lazy expiry on take plus an
-/// opportunistic sweep when the map grows, so an abandoned-ceremony
-/// backlog can't leak unboundedly.
+/// How many ceremonies may be in flight at once in one process. Beginning a
+/// ceremony needs no credentials, so this is what bounds how many an anonymous
+/// flood can have the process hold.
+let private maxPendingChallenges = 16384
+
+/// In-memory single-instance default. Holds a fixed number of challenges: at
+/// the limit the oldest makes room for the newest, so a flood costs the
+/// ceremonies that have waited longest and never the process. Every operation
+/// takes constant time (amortised over the expired challenges a `Put` drops).
 type InMemoryPasskeyChallengeStore() =
-    let entries = ConcurrentDictionary<string, PendingChallenge>()
+    let gate = obj ()
+    // Oldest first. `byId` holds each challenge's place in `order`, so a
+    // challenge that is taken or replaced gives its place up at once.
+    let order = LinkedList<struct (string * PendingChallenge)>()
 
-    let sweepExpired () =
-        let now = DateTime.UtcNow
+    let byId = Dictionary<string, LinkedListNode<struct (string * PendingChallenge)>>()
 
-        for kv in entries do
-            if kv.Value.ExpiresAt < now then
-                entries.TryRemove(kv.Key) |> ignore
+    let remove (node: LinkedListNode<struct (string * PendingChallenge)>) =
+        let struct (id, _) = node.Value
+        order.Remove node
+        byId.Remove id |> ignore
+
+    let isExpired (node: LinkedListNode<struct (string * PendingChallenge)>) =
+        let struct (_, challenge) = node.Value
+        challenge.ExpiresAt < DateTime.UtcNow
 
     interface IPasskeyChallengeStore with
         member _.Put(challengeId, challenge) =
-            if entries.Count > 1024 then
-                sweepExpired ()
+            lock gate (fun () ->
+                match byId.TryGetValue challengeId with
+                | true, replaced -> remove replaced
+                | _ -> ()
 
-            entries[challengeId] <- challenge
+                while order.Count > 0 && isExpired order.First do
+                    remove order.First
+
+                if order.Count >= maxPendingChallenges then
+                    remove order.First
+
+                byId[challengeId] <- order.AddLast(struct (challengeId, challenge)))
 
         member _.TryTake(challengeId) =
-            match entries.TryRemove challengeId with
-            | true, c when c.ExpiresAt >= DateTime.UtcNow -> Some c
-            | _ -> None
+            lock gate (fun () ->
+                match byId.TryGetValue challengeId with
+                | true, node ->
+                    remove node
+
+                    if isExpired node then
+                        None
+                    else
+                        let struct (_, challenge) = node.Value
+                        Some challenge
+                | _ -> None)
 
 // ─── Credential store — blob-backed, `_platform` scope ───────────────
 //
 // One blob per credential at
 // `_platform/auth/passkeys/{credentialIdB64Url}.json`. The credential
 // id (base64url) is a blob-safe name segment (URL-safe alphabet, no
-// path separators). Per-user lookups list the prefix and filter by the
-// record's `UserId` — fine at the credential counts a passwordless
-// deployment carries; a large fleet would key a secondary index.
+// path separators).
+//
+// A user's credentials are found through an index: one blob per credential
+// at `_platform/auth/passkey-users/{userHandle}/{credentialIdB64Url}.json`,
+// read by listing the user's prefix. One blob each, rather than one list per
+// user, so two enrolments never write the same blob. The name carries the
+// whole entry.
+//
+// The index decides whether an id is free to enrol, so an entry too many is
+// harmless (the credential it names is absent, and is skipped) and an entry
+// missing is not: it would hand a user's id to the next caller who asks for
+// it. Every write below is ordered to fail in the first direction.
+
+/// Prefix of the per-user index. Outside `CredentialBlobPrefix`, so a
+/// credential listing never reads it.
+let private userIndexPrefix = "auth/passkey-users/"
+
+/// Marks the index complete: every credential stored before the index existed
+/// has its entry. Deleting this blob makes the next lookup index the whole
+/// store again.
+let private userIndexCompleteBlob = "auth/passkey-users-complete.json"
 
 let private jsonOptions: JsonSerializerOptions =
     // The F#-aware STJ converter set (Option / list / record) — the SDK
@@ -120,62 +167,147 @@ type PasskeyCredentialStore(blobs: IBlobStorage) =
     let blobName (credentialIdB64Url: string) =
         PasskeyConfig.CredentialBlobPrefix + credentialIdB64Url + ".json"
 
-    /// Persist (or overwrite) a credential record.
+    let userPrefix (userId: string) =
+        userIndexPrefix + userHandleFor userId + "/"
+
+    /// The record a credential blob holds; `None` for content that is not one,
+    /// which an erased credential's tombstone is.
+    let parse (bytes: byte[]) : PasskeyCredentialRecord option =
+        try
+            let json = System.Text.Encoding.UTF8.GetString bytes
+            Some(JsonSerializer.Deserialize<PasskeyCredentialRecord>(json, jsonOptions))
+        with _ ->
+            None
+
+    /// The record in the credential blob `name`, `Ok None` when there is none,
+    /// and `Error` when there is a blob the store could not read. It is the
+    /// listing that tells the last two apart: a cloud store that cannot be
+    /// reached answers `Exists` with `false`, and raises from `List`.
+    let read (name: string) : Async<Result<PasskeyCredentialRecord option, string>> = async {
+        match! blobs.Download(container, name) with
+        | Ok bytes -> return Ok(parse bytes)
+        | Error e ->
+            let! present = blobs.List(container, name)
+            return if present.IsEmpty then Ok None else Error e
+    }
+
+    /// Every stored credential, and whether all of them could be read.
+    let scan () : Async<PasskeyCredentialRecord list * bool> = async {
+        let! names = blobs.List(container, PasskeyConfig.CredentialBlobPrefix)
+        let! reads = names |> List.map read |> Async.Parallel
+
+        let records =
+            reads |> Array.choose (Result.toOption >> Option.flatten) |> Array.toList
+
+        return records, reads |> Array.forall Result.isOk
+    }
+
+    let indexEntry (record: PasskeyCredentialRecord) =
+        userPrefix record.UserId.Value + record.CredentialId + ".json"
+
+    let index (record: PasskeyCredentialRecord) : Async<Result<unit, string>> = async {
+        let! written = blobs.Upload(container, indexEntry record, "{}"B)
+        return written |> Result.map ignore
+    }
+
+    /// Index every credential already stored, and return them. The index is
+    /// marked complete only when every credential was read and every entry
+    /// written; otherwise, or when the mark itself is refused, the next lookup
+    /// does this again.
+    let indexAll () : Async<PasskeyCredentialRecord list> = async {
+        let! records, readAll = scan ()
+        let! written = Async.Parallel(records |> List.map index, maxDegreeOfParallelism = 16)
+
+        if readAll && written |> Array.forall Result.isOk then
+            let! _ = blobs.Upload(container, userIndexCompleteBlob, "{}"B) // best-effort-write: unmarked, the next lookup indexes the store again
+            ()
+
+        return records
+    }
+
+    /// Persist (or overwrite) a credential record. Its index entry is written
+    /// first, so no credential is ever stored that a lookup by user misses.
     member _.Save(record: PasskeyCredentialRecord) : Async<Result<unit, string>> = async {
-        let json = JsonSerializer.Serialize(record, jsonOptions)
-        let bytes = System.Text.Encoding.UTF8.GetBytes json
-        let! r = blobs.Upload(container, blobName record.CredentialId, bytes)
-        return r |> Result.map ignore
+        match! index record with
+        | Error e -> return Error e
+        | Ok() ->
+            let json = JsonSerializer.Serialize(record, jsonOptions)
+            let bytes = System.Text.Encoding.UTF8.GetBytes json
+            let! r = blobs.Upload(container, blobName record.CredentialId, bytes)
+            return r |> Result.map ignore
     }
 
     /// Fetch a single credential by its base64url id.
     member _.TryGet(credentialIdB64Url: string) : Async<PasskeyCredentialRecord option> = async {
         match! blobs.Download(container, blobName credentialIdB64Url) with
-        | Ok bytes ->
-            try
-                let json = System.Text.Encoding.UTF8.GetString bytes
-                return Some(JsonSerializer.Deserialize<PasskeyCredentialRecord>(json, jsonOptions))
-            with _ ->
-                return None
+        | Ok bytes -> return parse bytes
         | Error _ -> return None
     }
 
-    /// True when no credential with this id is stored yet — the
-    /// `IsCredentialIdUniqueToUser` guard.
+    /// True when a credential with this id is stored — what the
+    /// `IsCredentialIdUniqueToUser` guard asks.
     member _.Exists(credentialIdB64Url: string) : Async<bool> =
         blobs.Exists(container, blobName credentialIdB64Url)
 
-    /// Every stored credential (used for per-user filtering + assertion
-    /// allow-lists). Small-scale linear scan of the prefix.
+    /// Every stored credential. Reads the whole store; to find one user's,
+    /// use `ListByUserId`.
     member _.ListAll() : Async<PasskeyCredentialRecord list> = async {
-        let! names = blobs.List(container, PasskeyConfig.CredentialBlobPrefix)
-
-        let! records =
-            names
-            |> List.map (fun name -> async {
-                match! blobs.Download(container, name) with
-                | Ok bytes ->
-                    try
-                        let json = System.Text.Encoding.UTF8.GetString bytes
-                        return Some(JsonSerializer.Deserialize<PasskeyCredentialRecord>(json, jsonOptions))
-                    with _ ->
-                        return None
-                | Error _ -> return None
-            })
-            |> Async.Parallel
-
-        return records |> Array.choose id |> Array.toList
+        let! records, _ = scan ()
+        return records
     }
 
-    /// Credentials enrolled by one platform identity.
-    member this.ListByUserId(userId: string) : Async<PasskeyCredentialRecord list> = async {
-        let! all = this.ListAll()
-        return all |> List.filter (fun r -> r.UserId = UserId userId)
+    /// Credentials enrolled by one platform identity, found through the
+    /// per-user index. Raises when one of them is stored but cannot be read:
+    /// the caller must not take a user who holds a passkey for one who does
+    /// not. The first call over a store written before the index existed
+    /// reads every credential, once, to build it.
+    member _.ListByUserId(userId: string) : Async<PasskeyCredentialRecord list> = async {
+        let! candidates = async {
+            match! blobs.Exists(container, userIndexCompleteBlob) with
+            | false -> return! indexAll ()
+            | true ->
+                let prefix = userPrefix userId
+                let! entries = blobs.List(container, prefix)
+
+                let! reads =
+                    entries
+                    |> List.map (fun entry -> read (PasskeyConfig.CredentialBlobPrefix + entry.Substring prefix.Length))
+                    |> Async.Parallel
+
+                return [
+                    for outcome in reads do
+                        match outcome with
+                        | Ok(Some record) -> record
+                        | Ok None -> ()
+                        | Error e ->
+                            raise (InvalidOperationException $"a passkey of this user is stored but unreadable: {e}")
+                ]
+        }
+
+        return candidates |> List.filter (fun r -> r.UserId = UserId userId)
     }
 
-    /// Delete a credential (idempotent).
-    member _.Remove(credentialIdB64Url: string) : Async<Result<unit, string>> =
-        blobs.Delete(container, blobName credentialIdB64Url)
+    /// Delete a credential (idempotent), then its index entry. When only the
+    /// entry could not be deleted the `Error` names it: the credential is gone
+    /// and the entry left behind is skipped by every lookup.
+    member this.Remove(credentialIdB64Url: string) : Async<Result<unit, string>> = async {
+        let! stored = this.TryGet credentialIdB64Url
+
+        match! blobs.Delete(container, blobName credentialIdB64Url) with
+        | Error e -> return Error e
+        | Ok() ->
+            match stored with
+            | None -> return Ok()
+            | Some record ->
+                let entry = indexEntry record
+
+                match! blobs.Delete(container, entry) with
+                | Ok() -> return Ok()
+                | Error e ->
+                    return
+                        Error
+                            $"the passkey is revoked, but its index entry {container}/{entry} could not be deleted: {e}"
+    }
 
     /// Write `blobName` only if it does not exist yet. Exactly one of any
     /// number of racing writers, on one replica or many, gets `Ok true`; the
