@@ -1,6 +1,7 @@
 module ToolUp.KnowledgeBase.Server.AICompose
 
 open System
+open System.Collections.Generic
 open System.Text
 open System.Text.Json
 open Microsoft.AspNetCore.Http
@@ -8,6 +9,7 @@ open Microsoft.Extensions.DependencyInjection
 open ToolUp.Platform
 open ToolUp.Platform.BlobStorage
 open ToolUp.AI.AICompose
+open ToolUp.RAG.IngestionTypes
 open SharedTypes
 open KnowledgeBase.ServerIndexStorage
 open ToolUp.Platform.Infra
@@ -373,11 +375,16 @@ let register (app: ServerApp) : ServerApp =
 
     // The observer that settles a document's status as RAG ingests it. The
     // knowledge base builds it, because it alone knows its attempt store and
-    // catalog, and RAG calls every observer the container holds. A deployment
-    // that composes no RAG never resolves it.
+    // catalog, and RAG calls every observer the container holds. The identity
+    // beside it is how RAG knows one a root also passed by hand. A deployment
+    // that composes no RAG never resolves either.
     let registerIngestionObserver (s: IServiceCollection) : IServiceCollection =
-        s.AddSingleton<ToolUp.RAG.IngestionTypes.IIngestionStatusObserver>(fun (sp: IServiceProvider) ->
-            KnowledgeBase.ServerIngestionObserver.ofServices sp)
+        s
+            .AddSingleton<IIngestionStatusObserver>(fun (sp: IServiceProvider) ->
+                KnowledgeBase.ServerIngestionObserver.ofServices sp)
+            .AddSingleton<IEqualityComparer<IIngestionStatusObserver>>(
+                KnowledgeBase.ServerIngestionObserver.observerIdentity
+            )
 
     let register (s: IServiceCollection) =
         s

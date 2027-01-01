@@ -1,5 +1,6 @@
 module ToolUp.RAG.RAGCompose
 
+open System.Collections.Generic
 open Microsoft.AspNetCore.Builder
 open Microsoft.AspNetCore.Http
 open Microsoft.Extensions.DependencyInjection
@@ -271,8 +272,9 @@ type RagOptions = {
     /// Observers fired by `IngestionBackgroundService` after each chunk
     /// completes (success or failure), beside every
     /// `IIngestionStatusObserver` the container holds. A companion registers
-    /// its own in the container, as `KnowledgeBase` does; an observer passed
-    /// here that equals a registered one is not called a second time.
+    /// its own in the container, as `KnowledgeBase` does. One that also
+    /// registers an `IEqualityComparer<IIngestionStatusObserver>` has an equal
+    /// observer passed here not called a second time.
     IngestionObservers: IIngestionStatusObserver list
     /// Optional cross-encoder reranker. When `Some`, the retrieval pipeline
     /// inflates its candidate pool and reorders it by joint (query, document)
@@ -815,27 +817,31 @@ module internal RagRuntime =
             }
 
     /// The observers `passed` in the options followed by those `registered`
-    /// in the container, equal ones once. A registered observer is kept over
-    /// an equal passed one, and a later registration over an earlier: what
-    /// the container built runs over the deployment's own services, which a
-    /// root composing by hand may not hold. Observers are equal by reference
-    /// unless their type says otherwise.
+    /// in the container, each called once. An observer equals itself and
+    /// whatever one of the registered `identities` says it equals. Of equal
+    /// observers a registered one is kept over a passed one, and a later
+    /// registration over an earlier: what the container built runs over the
+    /// deployment's own services, which a root composing by hand may not hold.
     let composeObservers
         (logger: ILogger)
-        (passed: IIngestionStatusObserver list)
+        (identities: IEqualityComparer<IIngestionStatusObserver> list)
         (registered: IIngestionStatusObserver list)
+        (passed: IIngestionStatusObserver list)
         : IIngestionStatusObserver list =
-        let registered = registered |> List.rev |> List.distinct |> List.rev
+        let isHeld (observers: IIngestionStatusObserver list) (observer: IIngestionStatusObserver) =
+            observers
+            |> List.exists (fun held ->
+                obj.ReferenceEquals(held, observer)
+                || identities |> List.exists _.Equals(held, observer))
 
-        let superseded, kept =
-            passed |> List.partition (fun observer -> List.contains observer registered)
+        let registered =
+            List.foldBack (fun observer kept -> if isHeld kept observer then kept else observer :: kept) registered []
 
-        for observer in superseded do
-            logger.Info(
-                sprintf
-                    "[RAG] The %s passed to RagOptions.withIngestionObserver is not called: the container holds an equal one, which is. The call can be removed."
-                    (observer.GetType().Name)
-            )
+        let superseded, kept = passed |> List.partition (isHeld registered)
+
+        if not superseded.IsEmpty then
+            logger.Info
+                "[RAG] An observer passed to RagOptions.withIngestionObserver is not called: a companion registered its own, which is. The call can be removed."
 
         kept @ registered
 
@@ -1211,10 +1217,7 @@ let composeRAG (options: RagOptions) (app: ServerApp) : ServerApp =
         // running app composed. A service registered later in the
         // composition is seen here too: the container resolves the final
         // registration, as it does for every other consumer.
-        let buildRuntime
-            (registeredObservers: IIngestionStatusObserver list)
-            (sp: System.IServiceProvider)
-            : RagRuntime =
+        let buildRuntime (composedObservers: IIngestionStatusObserver list) (sp: System.IServiceProvider) : RagRuntime =
             // The per-file ingestion-status store: durable over
             // `IDataObjectStore` when composed (status survives a restart),
             // in-memory otherwise. ONE instance is shared three ways: the
@@ -1329,9 +1332,7 @@ let composeRAG (options: RagOptions) (app: ServerApp) : ServerApp =
 
             // The observers the options carry, then the ones the container
             // holds, then the Data Manager's; each fires independently.
-            let ingestionObservers =
-                RagRuntime.composeObservers ragLogger options.IngestionObservers registeredObservers
-                @ [ dataManagerIngestionObserver ]
+            let ingestionObservers = composedObservers @ [ dataManagerIngestionObserver ]
 
             {
                 IngestionStatusStore = ingestionStatusStore
@@ -1381,7 +1382,14 @@ let composeRAG (options: RagOptions) (app: ServerApp) : ServerApp =
         let s =
             s.AddSingleton<RagRuntime>(
                 System.Func<System.IServiceProvider, RagRuntime>(fun sp ->
-                    buildRuntime (sp.GetServices<IIngestionStatusObserver>() |> List.ofSeq) sp)
+                    let observers =
+                        RagRuntime.composeObservers
+                            ragLogger
+                            (sp.GetServices<IEqualityComparer<IIngestionStatusObserver>>() |> List.ofSeq)
+                            (sp.GetServices<IIngestionStatusObserver>() |> List.ofSeq)
+                            options.IngestionObservers
+
+                    buildRuntime observers sp)
             )
 
         let s = s.AddSingleton<IVectorStore>(vectorStore)

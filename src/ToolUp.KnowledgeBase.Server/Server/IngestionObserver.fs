@@ -1,6 +1,8 @@
 module KnowledgeBase.ServerIngestionObserver
 
 open System
+open System.Collections.Generic
+open System.Runtime.CompilerServices
 open ToolUp.Platform
 open ToolUp.Platform.BlobStorage
 open SharedTypes
@@ -196,21 +198,26 @@ type KnowledgeAttemptStore
         member _.Forget(container, docId) =
             forgetIngestionAttempt storage container docId
 
-/// The knowledge base's observer. A deployment runs one knowledge base, so
-/// any two of these are equal whatever each was built over: RAG calls equal
-/// observers once, and keeps the one the container holds. A root that still
-/// passes one by hand is then observed once, through the storage, catalog and
-/// channel the deployment runs with.
-[<Sealed>]
-type internal KnowledgeIngestionObserver(observer: IIngestionStatusObserver) =
-    override _.Equals(other: obj) = other :? KnowledgeIngestionObserver
+/// The observers this module built, each with its attempts, so that they can be
+/// told from others; an entry lives as long as its observer.
+let private builtHere =
+    ConditionalWeakTable<IIngestionStatusObserver, IIngestionAttemptStore>()
 
-    override _.GetHashCode() =
-        typeof<KnowledgeIngestionObserver>.GetHashCode()
+/// When two observers are one. A deployment runs one knowledge base, so any
+/// two of its observers are equal whatever each was built over; any other
+/// observer equals only itself. Registered in the container, where RAG reads
+/// it: a root that still passes the knowledge base's observer by hand is
+/// observed once, by the one the container holds.
+let internal observerIdentity: IEqualityComparer<IIngestionStatusObserver> =
+    let isOurs (observer: IIngestionStatusObserver) = builtHere.TryGetValue observer |> fst
 
-    interface IIngestionStatusObserver with
-        member _.OnChunkIndexed job = observer.OnChunkIndexed job
-        member _.OnChunkFailed(job, error) = observer.OnChunkFailed(job, error)
+    HashIdentity.FromFunctions
+        (fun observer ->
+            if isOurs observer then
+                0
+            else
+                RuntimeHelpers.GetHashCode observer)
+        (fun a b -> obj.ReferenceEquals(a, b) || isOurs a && isOurs b)
 
 /// The knowledge base's ingestion-status observer over an explicit
 /// `IKnowledgeCatalogStore`, announcing each terminal transition through
@@ -221,12 +228,14 @@ let makeIngestionStatusObserverWithCatalog
     (notificationChannel: INotificationChannel option)
     (logger: ILogger)
     : IIngestionStatusObserver =
-    KnowledgeIngestionObserver(
-        ToolUp.RAG.IngestionObserver.create
-            (KnowledgeAttemptStore(storage, catalog, notificationChannel, logger))
-            notificationChannel
-            logger
-    )
+    let attempts =
+        KnowledgeAttemptStore(storage, catalog, notificationChannel, logger) :> IIngestionAttemptStore
+
+    let observer =
+        ToolUp.RAG.IngestionObserver.create attempts notificationChannel logger
+
+    builtHere.Add(observer, attempts)
+    observer
 
 /// The knowledge base's ingestion-status observer: the one RAG observer over
 /// a `KnowledgeAttemptStore`, announcing each terminal transition through
