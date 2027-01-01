@@ -28,9 +28,11 @@ open ToolUp.Platform.Infra
 // **The composite key.** `SpecHash` is the pipeline's content address
 // (`Pipeline.hash`: `sha256:` and 64 lowercase hex over the canonical bytes,
 // the same bytes on every host), carried in that prefixed form and minted
-// under `Pipeline.hashAlgorithm`. `Seed` is `NoSeed`: the fit is
-// deterministic, so a seed would split one model into many keys, and any
-// other seed is refused. `ProviderVersion` is the loaded Compute release,
+// under `Pipeline.hashAlgorithm`. `Seed` is the seed the pipeline's one
+// `bootstrap` step states, where the provider was given a model-pipeline
+// profile that admits it, and `NoSeed` otherwise: the fit itself is
+// deterministic, so any other seed would split one model into many keys, and
+// is refused. `ProviderVersion` is the loaded Compute release,
 // read from its assembly, joined to the artifact format, so a Compute pin
 // raise re-keys every fit and so does a new artifact format: an artifact of
 // one format never shares a key with an artifact of another.
@@ -62,7 +64,10 @@ open ToolUp.Platform.Infra
 /// Why the Compute fit provider refused a fit, a score or an evaluation.
 [<RequireQualifiedAccess>]
 type ComputeFitRefusal =
-    /// The request carries a seed other than `ComputeFitModelProvider.NoSeed`.
+    /// The request or its specification states a seed the provider does not
+    /// admit: a seed with no `bootstrap` step to draw from it, one its
+    /// model-pipeline profile does not admit (every seed, where it has no
+    /// profile), or one the other of the two does not state.
     | SeedNotNone of seed: int64
     /// The specification is not a pipeline this provider can read.
     | SpecUnreadable of reason: string
@@ -96,7 +101,9 @@ module ComputeFitRefusal =
     let describe (refusal: ComputeFitRefusal) : string =
         match refusal with
         | ComputeFitRefusal.SeedNotNone seed ->
-            sprintf "the Compute fit is deterministic and takes no seed; the request carries seed %d" seed
+            sprintf
+                "seed %d is not admitted: a fit takes a seed only from the one bootstrap step of its specification, stated by the request too, under a model-pipeline profile that admits it, and zero spells no seed"
+                seed
         | ComputeFitRefusal.SpecUnreadable reason -> sprintf "the specification is not a readable pipeline: %s" reason
         | ComputeFitRefusal.SpecHashMismatch(declared, computed) ->
             sprintf "the specification declares hash '%s' and its pipeline hashes to '%s'" declared computed
@@ -149,6 +156,33 @@ module ComputeFitRefusal =
 /// refusal, failing the job once.
 exception ComputeFitRefused of ComputeFitRefusal with
     override this.Message = ComputeFitRefusal.describe this.Data0
+
+/// What a model pipeline may carry beyond its deterministic steps: one seeded
+/// `bootstrap` step, and the seeds it may state. It is the provider's, kept
+/// apart from the profile an assistant's pipelines are read against, so
+/// admitting a resampling to one never admits it to the other. Built by
+/// `ModelPipelineProfile.bootstrapUnder` and `bootstrapUnderAnySeed`.
+[<Sealed>]
+type ModelPipelineProfile internal (seeds: Set<int64> option) =
+    /// The seeds a `bootstrap` step may state; `None` admits every one. Zero
+    /// is never admitted: a composite key spells no seed with it.
+    member _.Seeds = seeds
+
+    member internal _.Admits(seed: int64) : bool =
+        seed <> 0L && (seeds |> Option.forall (Set.contains seed))
+
+/// Building a model-pipeline profile.
+[<RequireQualifiedAccess>]
+[<CompilationRepresentation(CompilationRepresentationFlags.ModuleSuffix)>]
+module ModelPipelineProfile =
+
+    /// A `bootstrap` step under one of `seeds`, and no other: a deployment
+    /// that fixes its seeds in advance leaves no seed to choose by its result.
+    let bootstrapUnder (seeds: int64 list) : ModelPipelineProfile =
+        ModelPipelineProfile(Some(Set.ofList seeds))
+
+    /// A `bootstrap` step under any seed but zero.
+    let bootstrapUnderAnySeed: ModelPipelineProfile = ModelPipelineProfile None
 
 /// What a fit's training vintage held of one input its score reads, stated
 /// exactly as the vintage held it, never rounded.
@@ -382,8 +416,8 @@ module ComputeFitModelProvider =
     [<Literal>]
     let Kind = "fuaran.compute.fit"
 
-    /// The seed every Compute fit carries: none, spelled as zero, because the
-    /// key's seed is an integer on the wire.
+    /// The seed a fit with no seeded step carries: none, spelled as zero,
+    /// because the key's seed is an integer on the wire.
     [<Literal>]
     let NoSeed = 0L
 
@@ -461,6 +495,77 @@ module ComputeFitModelProvider =
         | Fit _ :: _, _ -> Error(ComputeFitRefusal.NotAFit "only its last step may fit or predict")
         | _ -> Error(ComputeFitRefusal.NotAFit "its last step is not a fit")
 
+    /// The seed `pipeline` states: its one `bootstrap` step's, or none. Total
+    /// over `Transform`, so a seeded verb the algebra gains is a compile error
+    /// here, never a draw no key records. A `kmeans` step is refused under
+    /// every profile: the regressor pipeline runs again over the rows a score
+    /// is given, and a clustering of those numbers its clusters afresh, so the
+    /// coefficient of a training cluster would be read for another one.
+    let private statedSeed (pipeline: Transform list) : Result<int64 option, ComputeFitRefusal> =
+        let seedOf (step: Transform) =
+            match step with
+            | Bootstrap { Seed = Slot.Lit seed } -> Some(Ok seed)
+            | Bootstrap { Seed = Slot.Param name } ->
+                Some(
+                    Error(
+                        ComputeFitRefusal.NotAFit(
+                            sprintf "its bootstrap step's seed is the parameter '%s', and a fit binds none" name
+                        )
+                    )
+                )
+            | KMeans _ ->
+                Some(
+                    Error(
+                        ComputeFitRefusal.NotAFit
+                            "it has a kmeans step, whose cluster numbers mean nothing from the training rows to the rows a score is given"
+                    )
+                )
+            | Filter _
+            | Project _
+            | Derive _
+            | GroupBy _
+            | Join _
+            | Window _
+            | Pivot _
+            | Unpivot _
+            | Sort _
+            | Distinct
+            | Limit _
+            | Union _
+            | Intersect _
+            | Except _
+            | Define _
+            | Fit _
+            | Predict _ -> None
+
+        pipeline
+        |> List.choose seedOf
+        |> sequence
+        |> Result.bind (fun seeds ->
+            match seeds with
+            | [] -> Ok None
+            | [ seed ] -> Ok(Some seed)
+            | _ ->
+                Error(
+                    ComputeFitRefusal.NotAFit
+                        "it has more than one bootstrap step, and a fit's key records the seed of one"
+                ))
+
+    /// The seed the fit of `pipeline` is keyed by, where the request carries
+    /// `requested`: the one both state and `profile` admits, or none.
+    let private admittedSeed
+        (profile: ModelPipelineProfile option)
+        (pipeline: Transform list)
+        (requested: int64)
+        : Result<int64, ComputeFitRefusal> =
+        statedSeed pipeline
+        |> Result.bind (fun stated ->
+            match stated, profile with
+            | None, _ when requested = NoSeed -> Ok NoSeed
+            | Some seed, Some profile when seed = requested && profile.Admits seed -> Ok seed
+            | Some seed, _ when requested = NoSeed || requested = seed -> Error(ComputeFitRefusal.SeedNotNone seed)
+            | _ -> Error(ComputeFitRefusal.SeedNotNone requested))
+
     /// The specification of a fit: the pipeline's canonical text, under its
     /// content address and the rule that minted it.
     let spec (pipeline: Transform list) : Result<ModelSpecRef, ComputeFitRefusal> =
@@ -477,7 +582,9 @@ module ComputeFitModelProvider =
             | Error e, _
             | _, Error e -> Error(ComputeFitRefusal.SpecUnreadable e)
 
-    /// A fit request for `pipeline` over `vintage`, with no seed.
+    /// A fit request for `pipeline` over `vintage`, carrying the seed its
+    /// `bootstrap` step states and `NoSeed` where it has none. Whether a
+    /// stated seed is admitted is the provider's to decide.
     let request
         (vintage: DatasetVersionRef)
         (pipeline: Transform list)
@@ -485,15 +592,17 @@ module ComputeFitModelProvider =
         (submitter: SubmitterClass)
         : Result<FitRequest, ComputeFitRefusal> =
         spec pipeline
-        |> Result.map (fun specRef -> {
-            ScopeId = vintage.ScopeId
-            DatasetVersion = vintage
-            SpecRef = specRef
-            ProviderKind = Kind
-            Seed = NoSeed
-            Gates = gates
-            SubmitterClass = submitter
-        })
+        |> Result.bind (fun specRef ->
+            statedSeed pipeline
+            |> Result.map (fun seed -> {
+                ScopeId = vintage.ScopeId
+                DatasetVersion = vintage
+                SpecRef = specRef
+                ProviderKind = Kind
+                Seed = seed |> Option.defaultValue NoSeed
+                Gates = gates
+                SubmitterClass = submitter
+            }))
 
     /// The pipeline a specification carries, checked against its declared hash.
     let private readSpec (declaredHash: string) (payload: string) =
@@ -999,72 +1108,85 @@ module ComputeFitModelProvider =
                         Ok(coefficients, summary)))
 
     /// Fit `request`: the stored artifact where its key is already stored,
-    /// else a fit over the vintage, stored under its key.
-    let fitWith
+    /// else a fit over the vintage, stored under its key. A specification
+    /// with a seeded `bootstrap` step is fitted only under a `profile` that
+    /// admits its seed, which its key then records.
+    let fitUnder
+        (profile: ModelPipelineProfile option)
         (datasets: IDatasetStore)
         (artifacts: IDataObjectStore)
         (request: FitRequest)
         : Async<Result<FitOutcome, ComputeFitRefusal>> =
         async {
-            if request.Seed <> NoSeed then
-                return Error(ComputeFitRefusal.SeedNotNone request.Seed)
-            else
-                match readSpec request.SpecRef.SpecHash request.SpecRef.Payload with
-                | Error e -> return Error e
-                | Ok(_, prefix, fit) ->
-                    let key =
-                        FitCompositeKey.compute
-                            request.SpecRef.SpecHash
-                            (DatasetVersionRef.key request.DatasetVersion)
-                            NoSeed
-                            Kind
-                            ProviderVersion
+            let read =
+                readSpec request.SpecRef.SpecHash request.SpecRef.Payload
+                |> Result.bind (fun (pipeline, prefix, fit) ->
+                    admittedSeed profile pipeline request.Seed
+                    |> Result.map (fun seed -> prefix, fit, seed))
 
-                    let objectId = artifactObjectId key
+            match read with
+            | Error e -> return Error e
+            | Ok(prefix, fit, seed) ->
+                let key =
+                    FitCompositeKey.compute
+                        request.SpecRef.SpecHash
+                        (DatasetVersionRef.key request.DatasetVersion)
+                        seed
+                        Kind
+                        ProviderVersion
 
-                    match! artifacts.Get(request.ScopeId, objectId) with
-                    | Ok(_, bytes) ->
-                        return
-                            readArtifact bytes
-                            |> Result.map (fun (_, _, summary, _) -> outcomeOf key objectId bytes summary)
-                    | Error _ ->
-                        let vintage = request.DatasetVersion
+                let objectId = artifactObjectId key
 
-                        match! DatasetStore.readAll datasets vintage.ScopeId vintage.DatasetId vintage.Version with
-                        | Error e -> return Error(ComputeFitRefusal.DatasetUnavailable(DatasetError.describe e))
-                        | Ok(schema, rows) ->
-                            let fitted =
-                                kernelTable (readBy prefix fit) schema rows
-                                |> Result.bind (fun table ->
-                                    match inexact table.Schema prefix fit with
-                                    | Some column -> Error(ComputeFitRefusal.NotExact column)
-                                    | None ->
-                                        supportOf schema rows table prefix fit
-                                        |> Result.bind (fun support ->
-                                            fitTables prefix fit table
-                                            |> Result.map (fun (coefficients, summary) ->
-                                                coefficients, summary, support)))
-                                |> Result.bind (fun (coefficients, summary, support) ->
-                                    artifactBytes request.SpecRef.Payload coefficients summary support
-                                    |> Result.map (fun bytes -> bytes, summary))
+                match! artifacts.Get(request.ScopeId, objectId) with
+                | Ok(_, bytes) ->
+                    return
+                        readArtifact bytes
+                        |> Result.map (fun (_, _, summary, _) -> outcomeOf key objectId bytes summary)
+                | Error _ ->
+                    let vintage = request.DatasetVersion
 
-                            match fitted with
-                            | Error e -> return Error e
-                            | Ok(bytes, summary) ->
-                                match!
-                                    artifacts.Save(
-                                        request.ScopeId,
-                                        objectId,
-                                        bytes,
-                                        ArtifactDataType,
-                                        Kind,
-                                        Map [ "compositeKey", key.Hash ],
-                                        Versioned
-                                    )
-                                with
-                                | Error e -> return Error(ComputeFitRefusal.ArtifactUnavailable(sprintf "%A" e))
-                                | Ok _ -> return Ok(outcomeOf key objectId bytes summary)
+                    match! DatasetStore.readAll datasets vintage.ScopeId vintage.DatasetId vintage.Version with
+                    | Error e -> return Error(ComputeFitRefusal.DatasetUnavailable(DatasetError.describe e))
+                    | Ok(schema, rows) ->
+                        let fitted =
+                            kernelTable (readBy prefix fit) schema rows
+                            |> Result.bind (fun table ->
+                                match inexact table.Schema prefix fit with
+                                | Some column -> Error(ComputeFitRefusal.NotExact column)
+                                | None ->
+                                    supportOf schema rows table prefix fit
+                                    |> Result.bind (fun support ->
+                                        fitTables prefix fit table
+                                        |> Result.map (fun (coefficients, summary) -> coefficients, summary, support)))
+                            |> Result.bind (fun (coefficients, summary, support) ->
+                                artifactBytes request.SpecRef.Payload coefficients summary support
+                                |> Result.map (fun bytes -> bytes, summary))
+
+                        match fitted with
+                        | Error e -> return Error e
+                        | Ok(bytes, summary) ->
+                            match!
+                                artifacts.Save(
+                                    request.ScopeId,
+                                    objectId,
+                                    bytes,
+                                    ArtifactDataType,
+                                    Kind,
+                                    Map [ "compositeKey", key.Hash ],
+                                    Versioned
+                                )
+                            with
+                            | Error e -> return Error(ComputeFitRefusal.ArtifactUnavailable(sprintf "%A" e))
+                            | Ok _ -> return Ok(outcomeOf key objectId bytes summary)
         }
+
+    /// `fitUnder` with no profile: every seed is refused.
+    let fitWith
+        (datasets: IDatasetStore)
+        (artifacts: IDataObjectStore)
+        (request: FitRequest)
+        : Async<Result<FitOutcome, ComputeFitRefusal>> =
+        fitUnder None datasets artifacts request
 
     // ---- scoring ----
 
@@ -1257,9 +1379,15 @@ module ComputeFitModelProvider =
 
 /// The Compute fit provider: one object that fits, scores and evaluates
 /// `ComputeFitModelProvider.Kind`. Register it as both the fit and the score
-/// provider of a deployment. It holds the dataset store it fits from and the
-/// data-object store its artifacts live in, and nothing between calls.
-type ComputeFitModelProvider(datasets: IDatasetStore, artifacts: IDataObjectStore) =
+/// provider of a deployment. It holds the dataset store it fits from, the
+/// data-object store its artifacts live in and the profile a seeded model
+/// pipeline is admitted under, and nothing between calls. Scoring asks the
+/// profile nothing: an artifact that is stored was admitted when it was fitted.
+type ComputeFitModelProvider(datasets: IDatasetStore, artifacts: IDataObjectStore, profile: ModelPipelineProfile option)
+    =
+
+    /// A provider with no model-pipeline profile: it admits no seed.
+    new(datasets: IDatasetStore, artifacts: IDataObjectStore) = ComputeFitModelProvider(datasets, artifacts, None)
 
     interface IModelFitProvider with
         member this.Capabilities = {
@@ -1272,7 +1400,7 @@ type ComputeFitModelProvider(datasets: IDatasetStore, artifacts: IDataObjectStor
         member _.DeclareGates() = ComputeFitModelProvider.DeclaredGates
 
         member _.Fit(request) = async {
-            match! ComputeFitModelProvider.fitWith datasets artifacts request with
+            match! ComputeFitModelProvider.fitUnder profile datasets artifacts request with
             | Ok outcome -> return outcome
             | Error refusal when ComputeFitRefusal.isRetriable refusal -> return raise (ComputeFitRefused refusal)
             | Error refusal ->

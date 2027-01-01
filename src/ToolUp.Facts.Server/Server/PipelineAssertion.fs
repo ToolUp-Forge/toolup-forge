@@ -46,10 +46,11 @@ open ToolUp.Platform.Infra.Metrics
 // row's own subject when the pipeline is SUBJECT-LOCAL — every aggregation
 // keeps the subject among its keys, every window partitions by it, no limit
 // precedes an aggregation, and the column reads no ranking or row position —
-// and in every slice row otherwise. Both are sound: the second is a superset
-// of what the row depends on, never a subset, so the taint it carries and the
-// supersession it triggers err towards more, never less. A row whose value
-// reads no fact is refused: its inputs cannot be named.
+// and in every slice row otherwise, a seeded step's figures among them: each
+// group's draws depend on which groups stand before it. Both are sound: the
+// second is a superset of what the row depends on, never a subset, so the
+// taint it carries and the supersession it triggers err towards more, never
+// less. A row whose value reads no fact is refused: its inputs cannot be named.
 //
 // **Refusals, by name.** A column the result lacks, a withheld column (its
 // values are partial), a non-numeric or host-rounded column, an unregistered
@@ -150,11 +151,16 @@ module PipelineAssertion =
                     && (spec.PartitionBy |> List.exists l.Copies.ContainsKey)
           }
         | Unpivot(ids, _) -> { l with Copies = keep ids l.Copies }
-        // A clustering and a resampling are refused before any walk
-        // (`PipelineProfile.notOfferedSteps`); were one to reach here, it
-        // answers as a step that pools every row.
-        | KMeans _
-        | Bootstrap _
+        // A seeded step is local to no subject, even grouped by one: each group
+        // draws the stream its position among the groups names, so a subject's
+        // figures move when a subject before it enters or leaves the rows.
+        | KMeans spec when spec.Output = KMeansOutput.Assignments -> { l with Local = false }
+        | KMeans { GroupBy = keys }
+        | Bootstrap { GroupBy = keys } -> {
+            l with
+                Copies = keep keys l.Copies
+                Local = false
+          }
         | Fit _
         | Predict _
         | Pivot _

@@ -35,8 +35,9 @@ open ToolUp.Platform.Infra
 //   4. walks the pipeline statically against the slice's schema
 //      (`SchemaWalk`): a step reading a column its input does not have, or
 //      leaving output columns the walk cannot name, is refused by name;
-//   5. evaluates it with `DataFrame.evalPrepared` over the prepared slice, with
-//      no source resolver;
+//   5. bounds what each seeded step (`kmeans`, `bootstrap`) would read, then
+//      evaluates the pipeline with `DataFrame.evalPrepared` over the prepared
+//      slice, with no source resolver;
 //   6. applies the withheld rule (below), bounds the result by the slice's
 //      cell cap, hashes the pipeline and answers the result record.
 //
@@ -62,6 +63,10 @@ open ToolUp.Platform.Infra
 //     the lineage of every column after it, because a list of the subjects
 //     whose revenue exceeds a threshold is partial when one revenue is
 //     withheld, whichever column shows it;
+//   - a figure a seeded step draws reads every column the step reads for it,
+//     and what decided the rows and their order, because the draws walk the
+//     rows in order; a column restating the step's own literals (`replicate`,
+//     `seed`, a centre's number) reads only what decided the rows;
 //   - a column the walk cannot attribute reads every slice column.
 //
 // A metric reads as withheld through its value column and its rendering
@@ -369,7 +374,10 @@ module PipelineTool =
             @ Option.toList spec.Weights
             @ (FitSpec.exprs spec |> List.collect exprColumns)
         | KMeans spec -> spec.GroupBy @ (KMeansSpec.exprs spec |> List.collect exprColumns)
-        | Bootstrap spec -> spec.GroupBy @ Option.toList spec.Cluster @ (spec.Aggregates |> List.map _.Of)
+        | Bootstrap spec ->
+            spec.GroupBy
+            @ Option.toList spec.Cluster
+            @ (spec.Aggregates |> List.collect Agg.reads)
         | Join(_, on, _) -> List.map fst on
         | Distinct
         | Limit _
@@ -393,6 +401,10 @@ module PipelineTool =
     /// table's own column of the same name.
     let internal joinedColumn (table: string) (column: string) : string = table + "::" + column
 
+    /// The column a clustering's `assignments` add to its input.
+    [<Literal>]
+    let private ClusterColumn = "cluster"
+
     /// One step's lineage, given the output columns the schema walk names
     /// before and after it. `all` is every column of every slice read — the
     /// lineage of a column the rules below do not attribute — and `joined`
@@ -409,6 +421,23 @@ module PipelineTool =
             lineage.Columns.TryFind name |> Option.defaultValue all
 
         let ofMany (names: string list) = names |> List.map of' |> Set.unionMany
+
+        // The table a seeded step answers: its keys keep their own lineage, a
+        // column of `restated` holds the step's own literals and reads only
+        // what decided the rows, and every other column reads `drawn` of it
+        // and, because the draws walk the rows and the groups in the order
+        // they stand, whatever decided that order.
+        let seededTable (keys: string list) (restated: string list) (drawn: string -> Set<string>) =
+            let byKeys = ofMany keys
+
+            let read (name: string) =
+                if List.contains name keys then of' name
+                elif List.contains name restated then Set.empty
+                else Set.unionMany [ drawn name; byKeys; lineage.Order ]
+
+            outputs |> List.map (fun name -> name, read name) |> Map.ofList,
+            Set.union lineage.Rows byKeys,
+            lineage.Order
 
         let (produced: Map<string, Set<string>>), (rows: Set<string>), (order: Set<string>) =
             match step with
@@ -465,15 +494,38 @@ module PipelineTool =
                 ||> List.fold (fun acc (name, read) -> acc.Add(name, read)),
                 Set.union lineage.Rows keys,
                 lineage.Order
+            // Every feature of every row of a group decides its clustering
+            // together: a row's cluster, and a centre, its size and its spread.
+            // A row's other columns are carried unchanged.
+            | KMeans spec ->
+                let clustered = ofMany (stepReads step)
+
+                match spec.Output with
+                | KMeansOutput.Assignments ->
+                    lineage.Columns.Add(ClusterColumn, Set.unionMany [ clustered; lineage.Order; lineage.Rows ]),
+                    lineage.Rows,
+                    lineage.Order
+                | KMeansOutput.Centres -> seededTable spec.GroupBy [ ClusterColumn ] (fun _ -> clustered)
+                | KMeansOutput.Summary -> seededTable spec.GroupBy [ "k"; "restarts"; "seed" ] (fun _ -> clustered)
+            // A replicate's aggregate reads its own columns and the units
+            // drawn; a summary's figures hold every aggregate's in one column.
+            | Bootstrap spec ->
+                let units = ofMany (Option.toList spec.Cluster)
+
+                match spec.Output with
+                | BootstrapOutput.Replicates ->
+                    seededTable spec.GroupBy [ "replicate" ] (fun name ->
+                        spec.Aggregates
+                        |> List.filter (fun a -> a.Name = name)
+                        |> List.collect Agg.reads
+                        |> ofMany
+                        |> Set.union units)
+                | BootstrapOutput.Summary -> seededTable spec.GroupBy [ "aggregate" ] (fun _ -> ofMany (stepReads step))
             // A fit pools its rows into one model per group, and a prediction
             // scores against a model: neither output is attributed column by
-            // column, so every column reads every slice column. A clustering
-            // and a resampling are refused before any walk
-            // (`PipelineProfile.notOfferedSteps`), and answer the same way.
+            // column, so every column reads every slice column.
             | Fit _
             | Predict _
-            | KMeans _
-            | Bootstrap _
             | Pivot _
             | Join _
             | Union _
@@ -488,6 +540,24 @@ module PipelineTool =
             Rows = rows
             Order = order
         }
+
+    /// The pipeline with every defined function expanded inline, as the
+    /// evaluator reads it, each step beside the 1-based position it was
+    /// written at: expansion removes each `define` step and keeps the rest in
+    /// order.
+    let private expandedSteps (pipeline: Transform list) : Result<(int * Transform) list, PipelineRefusal> =
+        match FnDef.expand pipeline with
+        | Error e -> Error(PipelineRefusal.EvaluationFailed(DataFrame.errorString e))
+        | Ok expanded ->
+            let positions =
+                pipeline
+                |> List.indexed
+                |> List.choose (fun (i, step) ->
+                    match step with
+                    | Define _ -> None
+                    | _ -> Some(i + 1))
+
+            Ok(List.zip positions expanded)
 
     /// The static walk: each step's reads checked against the columns its input
     /// has (and a join's right keys against the joined table's), the output
@@ -544,22 +614,8 @@ module PipelineTool =
                     | Some reason -> Error(PipelineRefusal.OpenSchema(i, reason))
                     | None -> go after (lineageAfter all joined available (SchemaWalk.names after) lineage step) rest
 
-        // The walk reads the pipeline with every defined function expanded
-        // inline, as the evaluator does, so a call's lineage is its body's.
-        // Expansion removes each `define` step and keeps the rest in order, so
-        // each expanded step keeps the 1-based position it was written at.
-        match FnDef.expand pipeline with
-        | Error e -> Error(PipelineRefusal.EvaluationFailed(DataFrame.errorString e))
-        | Ok expanded ->
-            let positions =
-                pipeline
-                |> List.indexed
-                |> List.choose (fun (i, step) ->
-                    match step with
-                    | Define _ -> None
-                    | _ -> Some(i + 1))
-
-            go (SchemaWalk.ofSchema schema) start (List.zip positions expanded)
+        // A call's lineage is its body's, so the walk reads the expansion.
+        expandedSteps pipeline |> Result.bind (go (SchemaWalk.ofSchema schema) start)
 
     /// Every output column's lineage over `schema`: the slice columns its
     /// values, and the rows it is computed over, depend on.
@@ -598,21 +654,21 @@ module PipelineTool =
     /// present where the step reads it, whether or not an output depends on
     /// it.
     let internal namesRead (pipeline: Transform list) : Result<string list, PipelineRefusal> =
-        match FnDef.expand pipeline with
-        | Error e -> Error(PipelineRefusal.EvaluationFailed(DataFrame.errorString e))
-        | Ok expanded -> Ok(expanded |> List.collect stepReads |> List.distinct)
+        expandedSteps pipeline
+        |> Result.map (List.collect (snd >> stepReads) >> List.distinct)
 
     /// The pipeline cut to its output columns `columns`, with every defined
     /// function expanded as the walk expands it. Every step that decides which
     /// rows survive, or in what order, is kept; a step that only produces a
     /// column no kept step and no column of `columns` reads is dropped, and a
-    /// projection or a grouping keeps only the columns read after it. A step
-    /// whose outputs are not attributed column by column (a distinct, a pivot,
-    /// an unpivot, a fit, a prediction, a clustering, a resampling, a set
-    /// operation, a join of anything but a table of `joined`) keeps every step
-    /// before it whole. So the cut computes each column of `columns` exactly as
-    /// the pipeline does; whether it reads them through the same lineage is the
-    /// caller's check (`lineageJoined`).
+    /// projection or a grouping keeps only the columns read after it. A seeded
+    /// step is kept as written wherever its figures are read, since it draws
+    /// for every aggregate alike. A step whose outputs are not attributed
+    /// column by column (a distinct, a pivot, an unpivot, a fit, a prediction,
+    /// a set operation, a join of anything but a table of `joined`) keeps
+    /// every step before it whole. So the cut computes each column of
+    /// `columns` exactly as the pipeline does; whether it reads them through
+    /// the same lineage is the caller's check (`lineageJoined`).
     let internal cutTo
         (columns: string list)
         (joined: string list)
@@ -633,6 +689,13 @@ module PipelineTool =
                 match step with
                 | Derive(name, _) when not (needed.Contains name) -> Some needed, kept
                 | Window spec when not (needed.Contains spec.As) -> Some needed, kept
+                | KMeans spec when spec.Output = KMeansOutput.Assignments ->
+                    if needed.Contains ClusterColumn then
+                        reading (needed.Remove ClusterColumn)
+                    else
+                        Some needed, kept
+                | KMeans _
+                | Bootstrap _ -> keep (Some(reads step))
                 | Derive(name, _) -> reading (needed.Remove name)
                 | Window spec -> reading (needed.Remove spec.As)
                 | Project pairs ->
@@ -654,40 +717,14 @@ module PipelineTool =
                 | Unpivot _
                 | Fit _
                 | Predict _
-                | KMeans _
-                | Bootstrap _
                 | Union _
                 | Intersect _
                 | Except _ -> keep None
 
-        match FnDef.expand pipeline with
-        | Error e -> Error(PipelineRefusal.EvaluationFailed(DataFrame.errorString e))
-        | Ok expanded -> Ok(List.foldBack cutStep expanded (Some(Set.ofList columns), []) |> snd)
+        expandedSteps pipeline
+        |> Result.map (fun steps -> List.foldBack (snd >> cutStep) steps (Some(Set.ofList columns), []) |> snd)
 
     // ── The leading roll-up ───────────────────────────────────────
-
-    /// A step as its wire document names it.
-    let private stepTag (step: Transform) : string =
-        match step with
-        | Filter _ -> "filter"
-        | Project _ -> "project"
-        | Derive _ -> "derive"
-        | GroupBy _ -> "groupBy"
-        | Join _ -> "join"
-        | Window _ -> "window"
-        | Pivot _ -> "pivot"
-        | Unpivot _ -> "unpivot"
-        | Sort _ -> "sort"
-        | Distinct -> "distinct"
-        | Limit _ -> "limit"
-        | Union _ -> "union"
-        | Intersect _ -> "intersect"
-        | Except _ -> "except"
-        | Define _ -> "define"
-        | Fit _ -> "fit"
-        | Predict _ -> "predict"
-        | KMeans _ -> "kMeans"
-        | Bootstrap _ -> "bootstrap"
 
     /// The subject depth a pipeline over a fact table's slice rolls the table
     /// up to before anything else reads it, which a store's grouped read may
@@ -765,7 +802,8 @@ module PipelineTool =
             | Define _ :: rest -> lead filters rest
             | Filter e :: rest -> lead (e :: filters) rest
             | GroupBy(keys, aggs) :: _ -> rollUp filters keys aggs
-            | step :: _ -> Error(sprintf "its first step after any filter is a %s, not a groupBy" (stepTag step))
+            | step :: _ ->
+                Error(sprintf "its first step after any filter is a %s, not a groupBy" (PipelineProfile.stepName step))
             | [] -> Error "it has no groupBy"
 
         match FnDef.expand pipeline with
@@ -866,11 +904,162 @@ module PipelineTool =
 
         go [] slices
 
+    // ── What a seeded step costs ──────────────────────────────────
+
+    /// The most values the clusterings of one pipeline may read: for each, its
+    /// rows by features by clusters by restarts by passes, and, where its
+    /// summary states a silhouette, every pair of a group's rows by features.
+    let MaxClusteringReads: int64 = 1_000_000_000L
+
+    /// The most values the resamplings of one pipeline may read and write: for
+    /// each, its rows by replicates by aggregates, and, where it answers the
+    /// replicates, the cells of that table.
+    let MaxResamplingReads: int64 = 5_000_000L
+
+    /// What one seeded step reads at most over its input.
+    type private SeededCost = {
+        Verb: string
+        Reads: bigint
+        Bound: int64
+        /// What to ask less of.
+        Fewer: string
+    }
+
+    /// The rows of each group of `table` by `keys`; one group, possibly empty,
+    /// where there are no keys.
+    let private groupSizes (keys: string list) (table: Table) : int list =
+        match keys with
+        | [] -> [ Table.rowCount table ]
+        | keys ->
+            keys
+            |> List.map (fun k -> cellsOf k table)
+            |> List.transpose
+            |> List.countBy id
+            |> List.map snd
+
+    /// What a seeded step reads at most over the table it is given, or `None`
+    /// for a step that draws nothing. A count the evaluator refuses (below
+    /// one) counts as one, and so does an empty input.
+    let private seededCost (step: Transform) : (Table -> SeededCost) option =
+        let atLeastOne (n: int) = bigint (max 1 n)
+
+        let literal (slot: Slot<int>) =
+            Slot.tryLit slot |> Option.defaultValue 1 |> atLeastOne
+
+        let rowsOf (table: Table) = atLeastOne (Table.rowCount table)
+
+        match step with
+        | KMeans spec ->
+            Some(fun table ->
+                let features = atLeastOne spec.Features.Length
+
+                let pairs =
+                    if spec.Silhouette && spec.Output = KMeansOutput.Summary then
+                        groupSizes spec.GroupBy table
+                        |> List.sumBy (fun n -> bigint n * bigint n * features)
+                    else
+                        0I
+
+                {
+                    Verb = PipelineProfile.stepName step
+                    Reads =
+                        rowsOf table
+                        * features
+                        * literal spec.K
+                        * atLeastOne spec.Restarts
+                        * atLeastOne spec.MaxIterations
+                        + pairs
+                    Bound = MaxClusteringReads
+                    Fewer = "clusters, restarts or passes"
+                })
+        | Bootstrap spec ->
+            Some(fun table ->
+                let replicates = literal spec.Replicates
+                let aggregates = atLeastOne spec.Aggregates.Length
+
+                let written =
+                    match spec.Output with
+                    | BootstrapOutput.Summary -> 0I
+                    | BootstrapOutput.Replicates ->
+                        bigint (groupSizes spec.GroupBy table).Length
+                        * replicates
+                        * (bigint spec.GroupBy.Length + 1I + aggregates)
+
+                {
+                    Verb = PipelineProfile.stepName step
+                    Reads = rowsOf table * replicates * aggregates + written
+                    Bound = MaxResamplingReads
+                    Fewer = "replicates"
+                })
+        | Filter _
+        | Project _
+        | Derive _
+        | GroupBy _
+        | Join _
+        | Window _
+        | Pivot _
+        | Unpivot _
+        | Sort _
+        | Distinct
+        | Limit _
+        | Union _
+        | Intersect _
+        | Except _
+        | Define _
+        | Fit _
+        | Predict _ -> None
+
+    /// Refuse, by its position and the bound, the first seeded step that takes
+    /// what the pipeline's steps of its verb read over that verb's bound. Each
+    /// is measured over the rows it is given, so the steps before it are
+    /// evaluated first, every seeded one among them already within its bound;
+    /// a pipeline with no seeded step evaluates nothing here.
+    let private withinSeededBounds
+        (resolve: string -> Result<Table, EvalError>)
+        (pipeline: Transform list)
+        (prepared: Prepared)
+        : Result<unit, PipelineRefusal> =
+        let rec go
+            (spent: Map<string, bigint>)
+            (input: Prepared)
+            (pending: Transform list)
+            (steps: (int * Transform) list)
+            =
+            match steps with
+            | [] -> Ok()
+            | (position, step) :: rest ->
+                match seededCost step with
+                | None -> go spent input (step :: pending) rest
+                | Some costOver ->
+                    match DataFrame.evalToPrepared resolve Map.empty (List.rev pending) input with
+                    | Error e -> Error(PipelineRefusal.EvaluationFailed(DataFrame.errorString e))
+                    | Ok given ->
+                        let cost = costOver (DataFrame.toTable given)
+                        let reads = cost.Reads + (spent.TryFind cost.Verb |> Option.defaultValue 0I)
+
+                        if reads > bigint cost.Bound then
+                            Error(
+                                PipelineRefusal.EvaluationFailed(
+                                    sprintf
+                                        "step %d takes the values the pipeline's %s steps read to %s, over the bound of %d; narrow the slice or ask for fewer %s, since a longer computation belongs to a job"
+                                        position
+                                        cost.Verb
+                                        (string reads)
+                                        cost.Bound
+                                        cost.Fewer
+                                )
+                            )
+                        else
+                            go (spent.Add(cost.Verb, reads)) given [ step ] rest
+
+        expandedSteps pipeline |> Result.bind (go Map.empty prepared [])
+
     /// Evaluate a decoded pipeline over a gated slice and the gated slices of
     /// the fact tables it joins (`joined`, by table id): the static walk, the
-    /// evaluation, the withheld rule over every slice, the bound and the
-    /// record. Pure: the slices are the only input. `request` is the request
-    /// as the caller made it; `readAt` is when the slices were read.
+    /// seeded steps' bounds, the evaluation, the withheld rule over every
+    /// slice, the cap and the record. Pure: the slices are the only input.
+    /// `request` is the request as the caller made it; `readAt` is when the
+    /// slices were read.
     let evaluateJoined
         (request: PipelineToolRequest)
         (pipeline: Transform list)
@@ -913,8 +1102,13 @@ module PipelineTool =
             match lineageJoined request.TableId source.Schema (tables |> Map.map (fun _ t -> t.Schema)) pipeline with
             | Error refusal -> Error refusal
             | Ok lineage ->
-                match DataFrame.evalPrepared resolve Map.empty pipeline held.Prepared with
-                | Error e -> Error(PipelineRefusal.EvaluationFailed(DataFrame.errorString e))
+                match
+                    withinSeededBounds resolve pipeline held.Prepared
+                    |> Result.bind (fun () ->
+                        DataFrame.evalPrepared resolve Map.empty pipeline held.Prepared
+                        |> Result.mapError (DataFrame.errorString >> PipelineRefusal.EvaluationFailed))
+                with
+                | Error refusal -> Error refusal
                 | Ok result ->
                     let rows = Table.rowCount result
                     let cells = rows * List.length result.Columns
@@ -1064,10 +1258,9 @@ module PipelineTool =
 
     /// The steps checked before anything is read: against the deployment's
     /// profile when it registered one (answering the joins its relation check
-    /// admitted), and for another source, a parameter or the clock. A verb
-    /// forge does not yet offer is refused by name either way: a registered
-    /// profile cannot admit one, and with none the full algebra forge offers
-    /// is what the refusal names.
+    /// admitted), and for another source, a parameter or the clock. With no
+    /// profile a seeded step is refused by name: it runs only under a profile
+    /// that admits it.
     let private admitted
         (profile: RegisteredPipelineProfile option)
         (caller: PipelineCaller)

@@ -49,6 +49,10 @@ open ToolUp.Platform
 // deployment turns it on. `predict` is admitted only with it: its model is
 // fitted over the request's own table, named by its id, so the slice is still
 // the only source.
+//
+// **Seeded steps by name.** `kmeans` and `bootstrap` (`seededSteps`) run only
+// under a registered profile that admits them. Where a deployment registers no
+// profile, and in a registered view, both are refused by name (`notOffered`).
 
 /// A join step, as a relation check reads it.
 type PipelineJoin = {
@@ -113,8 +117,7 @@ type PipelineProfileRefusal =
     | NoName
     /// The profile admits no verb.
     | NoSteps
-    /// The algebra has no verb of this spelling, or forge does not yet offer
-    /// it (`PipelineProfile.notOfferedSteps`).
+    /// The algebra has no verb of this spelling.
     | UnknownStep of step: string
     /// The algebra has no expression of this spelling.
     | UnknownExpression of expression: string
@@ -195,10 +198,20 @@ module PipelineProfile =
         Mode = RoundingMode.HalfEven
     }
 
-    /// One example of each verb forge offers, in the order the fragment lists
-    /// them (`notOfferedExamples` holds the rest of the algebra). A verb
-    /// may have more than one when an example cannot show every field it has
-    /// (a window's `n` belongs to `ntile` only); the fragment shows the first.
+    let private resampled: Agg list = [
+        {
+            Name = "total"
+            Fn = Sum
+            Of = "revenue"
+            Weight = None
+        }
+    ]
+
+    /// One example of each verb, in the order the fragment lists them: every
+    /// case of `Transform`. A verb may have more than one when an example
+    /// cannot show every field it has (a window's `n` belongs to `ntile` only,
+    /// a bootstrap's `cluster` names a column few slices have); the fragment
+    /// shows the first.
     let stepExamples: Transform list = [
         Filter(Binary(Gt, Col "revenue", Lit(Decimal "1000")))
         Project [ "subject", "subject"; "revenue", "value" ]
@@ -249,6 +262,17 @@ module PipelineProfile =
         Intersect(Ref "<fact table id>")
         Except(Ref "<fact table id>")
         Predict(PredictSpec.ofTraining (FitSpec.ols "revenue" [ "margin", Col "margin" ]) (Ref "<fact table id>"))
+        KMeans(KMeansSpec.create [ "margin", Col "margin" ] 3 42L)
+        Bootstrap {
+            BootstrapSpec.create resampled 200 42L with
+                GroupBy = [ "subject" ]
+                Level = Some 0.9
+                Output = BootstrapOutput.Summary
+        }
+        Bootstrap {
+            BootstrapSpec.create resampled 200 42L with
+                Cluster = Some "subject"
+        }
     ]
 
     /// One example of each expression, in the order the fragment lists them.
@@ -296,47 +320,44 @@ module PipelineProfile =
     let private distinctNames (names: string list) : string list =
         names |> List.filter (fun n -> n <> "") |> List.distinct
 
-    /// Every verb of the algebra forge offers, by wire spelling, in example order.
+    /// Every verb of the algebra, by wire spelling, in example order.
     let knownSteps: string list = stepExamples |> List.map stepName |> distinctNames
 
-    /// One example of each verb of the algebra forge does not yet offer. No
-    /// profile may admit one, and a pipeline carrying one is refused by its
-    /// wire spelling whether or not a profile is registered: no lineage,
-    /// locality or disclosure rule here decides what a clustering or a
-    /// resampling may read or return yet. With `stepExamples` it covers every
-    /// case of `Transform`.
-    let notOfferedExamples: Transform list = [
-        KMeans(KMeansSpec.create [ "margin", Col "margin" ] 3 42L)
-        Bootstrap(
-            BootstrapSpec.create
-                [
-                    {
-                        Name = "total"
-                        Fn = Sum
-                        Of = "revenue"
-                        Weight = None
-                    }
-                ]
-                200
-                42L
-        )
-    ]
+    [<Literal>]
+    let private KMeansStep = "kmeans"
 
-    /// The verbs forge does not yet offer, by wire spelling.
+    [<Literal>]
+    let private BootstrapStep = "bootstrap"
+
+    /// The seeded verbs, which run only under a registered profile that admits
+    /// them (`withSteps`): a clustering and a resampling. The default profile
+    /// admits neither.
+    let seededSteps: string list = [ KMeansStep; BootstrapStep ]
+
+    /// One example of each verb of the algebra forge offers under no profile:
+    /// none. `stepExamples` covers every case of `Transform`.
+    let notOfferedExamples: Transform list = []
+
+    /// The verbs forge offers under no profile, by wire spelling: none.
     let notOfferedSteps: string list =
         notOfferedExamples |> List.map stepName |> distinctNames
 
-    /// The first step of `pipeline` whose verb forge does not yet offer,
-    /// refused by its wire spelling and naming `admitted`, the verbs the
-    /// caller may use instead.
+    /// The first step of `pipeline` that runs only under a registered profile
+    /// (`seededSteps`), refused by its wire spelling where none applies: a
+    /// deployment that registered no profile, and a registered view. The
+    /// refusal names the verbs of `admitted` the caller may use instead.
     let notOffered (admitted: string list) (pipeline: Transform list) : PipelineRefusal option =
+        let needsProfile (name: string) = List.contains name seededSteps
+
         pipeline
         |> List.indexed
         |> List.tryPick (fun (i, step) ->
             let name = stepName step
 
-            if List.contains name notOfferedSteps then
-                Some(PipelineRefusal.OutsideProfile(i + 1, "verb", name, admitted))
+            if needsProfile name then
+                Some(
+                    PipelineRefusal.OutsideProfile(i + 1, "verb", name, admitted |> List.filter (needsProfile >> not))
+                )
             else
                 None)
 
@@ -509,8 +530,8 @@ module PipelineProfile =
 
     /// The prompt fragment for `profile`: one line per admitted verb and
     /// expression with its wire spelling and an example, the operators, the
-    /// functions, any narrowed fields, and the join rule when it admits a
-    /// join. Pure; `register` renders it once and keeps it.
+    /// functions, any narrowed fields, and the model, seeded-step and join
+    /// rules where it admits one. Pure; `register` renders it once and keeps it.
     let fragment (profile: PipelineProfile) : string =
         let sb = StringBuilder()
         let line (s: string) = sb.Append(s).Append('\n') |> ignore
@@ -575,6 +596,22 @@ module PipelineProfile =
                 "Models: a `predict` step's model is fitted over this request's own fact table, named by its id in the model's `source`, "
                 + wire (ColumnCodec.encodeJson (Ref "<fact table id>"))
                 + ", never another table or a table written into the pipeline. A prediction reads every row of the table, so it is withheld wherever any cell of the table is."
+            )
+
+        match seededSteps |> List.filter profile.Steps.Contains with
+        | [] -> ()
+        | admitted ->
+            line ""
+
+            line (
+                String.concat " " [
+                    "Seeded steps: a step that draws at random states its `seed`, written literally, so the same step over the same rows answers the same figures."
+                    if List.contains KMeansStep admitted then
+                        "A `kmeans` step's `output` is `assignments` (each row with its `cluster`), `centres` or `summary`; an empty cell in a feature refuses it."
+                    if List.contains BootstrapStep admitted then
+                        "A `bootstrap` step's `output` is `summary` (an estimate and its standard error, with an interval where `level` is given) or `replicates`, and its optional `cluster` names a column whose values are drawn whole."
+                    "A step that would read too many values is refused, naming the bound."
+                ]
             )
 
         if profile.Steps.Contains JoinStep then
@@ -811,8 +848,6 @@ module PipelineProfileRefusal =
         match refusal with
         | PipelineProfileRefusal.NoName -> "the profile has no name"
         | PipelineProfileRefusal.NoSteps -> "the profile admits no verb"
-        | PipelineProfileRefusal.UnknownStep step when List.contains step PipelineProfile.notOfferedSteps ->
-            sprintf "verb '%s' is not offered yet, so no profile may admit it" step
         | PipelineProfileRefusal.UnknownStep step -> sprintf "the pipeline algebra has no verb '%s'" step
         | PipelineProfileRefusal.UnknownExpression expression ->
             sprintf "the pipeline algebra has no expression '%s'" expression

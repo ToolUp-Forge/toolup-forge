@@ -18,7 +18,8 @@ module ToolUp.Platform.Tests.InProcess.PipelineAssertionTests
 //   2. **The draft.** The method identity's spelling, the subject from the
 //      key, the slice's period, and each row's inputs: the facts of its own
 //      subject when the pipeline is subject-local, every fact the column reads
-//      when it is not.
+//      when it is not. A seeded step is local to no subject, since each
+//      group draws the stream its position names.
 //   3. **The write.** One batch, the ids and the receipt digest; an unchanged
 //      re-run is idempotent, and a re-run after one input is superseded
 //      supersedes exactly that subject's derived fact.
@@ -359,6 +360,156 @@ let private draftTests =
 
             for d in draftsOf w (assertArgs limited "total" "site_total" "site") do
                 Expect.equal (inputsOf d) every "every revenue fact of the slice"
+        }
+    ]
+
+// ─── The seeded steps ────────────────────────────────────────────────
+
+let private seededProfile: RegisteredPipelineProfile =
+    match
+        PipelineProfile.defaultProfile
+        |> PipelineProfile.withSteps PipelineProfile.seededSteps
+        |> PipelineProfile.register
+    with
+    | Ok registered -> registered
+    | Error refusals -> failtestf "the profile must register: %A" refusals
+
+/// The drafts asserting `column` of `pipeline`'s result as `site_total`, under
+/// the profile that admits the seeded steps.
+let private seededDrafts (w: World) (pipeline: Transform list) (column: string) =
+    let result =
+        match
+            PipelineTool.answerUnder (Some seededProfile) w.Deps w.Scope "u" (revenueArgs pipeline)
+            |> Async.RunSynchronously
+        with
+        | Ok result -> result
+        | Error refusal -> failtestf "the evaluation was refused: %s" (PipelineRefusal.describe refusal)
+
+    let slice =
+        match
+            FactBrowseHandler.querySlice w.Deps w.Scope "u" {
+                TableId = trade.Id
+                PeriodFrom = day1
+                PeriodTo = day1.AddDays 3.0
+                SubjectPrefix = []
+                Metrics = [ "revenue" ]
+            }
+            |> Async.RunSynchronously
+        with
+        | Ok slice -> slice
+        | Error e -> failtest e
+
+    PipelineAssertion.draft
+        w.Deps.Registry
+        slice
+        result
+        {
+            Column = column
+            AsMetric = "site_total"
+            Level = "site"
+        }
+        None
+
+let private draftedFrom (w: World) (pipeline: Transform list) (column: string) : FactDraft list =
+    match seededDrafts w pipeline column with
+    | Ok drafts -> drafts
+    | Error refusal -> failtestf "the draft was refused: %s" (PipelineRefusal.describe refusal)
+
+/// The revenue total of each subject over sixty resamples of its days.
+let private resampledTotals: Transform =
+    Bootstrap {
+        BootstrapSpec.create
+            [
+                {
+                    Name = "total"
+                    Fn = Sum
+                    Of = "revenue"
+                    Weight = None
+                }
+            ]
+            60
+            7L with
+            GroupBy = [ FactBrowseSlice.SubjectColumn ]
+            Output = BootstrapOutput.Summary
+    }
+
+let private clusteredDays (output: KMeansOutput) : Transform =
+    KMeans {
+        KMeansSpec.create [ "revenue", Col "revenue" ] 2 7L with
+            GroupBy = [ FactBrowseSlice.SubjectColumn ]
+            Output = output
+    }
+
+let private seededStepTests =
+    testList "a seeded step" [
+
+        test "one fact per subject, naming every fact the figure reads, for it is local to no subject" {
+            let w = assertingWorld ()
+            let every = revenueInputs w "s1" @ revenueInputs w "s2" |> List.sort
+
+            let resampled = draftedFrom w [ resampledTotals ] "estimate"
+
+            Expect.equal
+                (resampled |> List.map (fun d -> d.Subject, d.Value))
+                [ site "s1", scalar (totalOf "s1"); site "s2", scalar (totalOf "s2") ]
+                "a resampling's estimate is the subject's own total"
+
+            for drafts in
+                [
+                    resampled
+                    draftedFrom w [ resampledTotals ] "std_error"
+                    draftedFrom w [ clusteredDays KMeansOutput.Summary ] "withinSS"
+                    draftedFrom
+                        w
+                        [
+                            clusteredDays KMeansOutput.Assignments
+                            GroupBy(
+                                [ FactBrowseSlice.SubjectColumn ],
+                                [
+                                    {
+                                        Name = "last"
+                                        Fn = Max
+                                        Of = "cluster"
+                                        Weight = None
+                                    }
+                                ]
+                            )
+                        ]
+                        "last"
+                ] do
+                Expect.equal (drafts |> List.map _.Subject) [ site "s1"; site "s2" ] "its rows name their subjects"
+
+                for d in drafts do
+                    Expect.equal (inputsOf d) every "both subjects' facts, though grouped by subject"
+        }
+
+        // Why it is local to none: the second subject's draws move when the
+        // first leaves the rows, with its own facts unchanged.
+        test "a subject's draws depend on which subjects stand before it" {
+            let w = assertingWorld ()
+
+            let errorOf (pipeline: Transform list) =
+                draftedFrom w pipeline "std_error"
+                |> List.find (fun d -> d.Subject = site "s2")
+                |> _.Value
+
+            let alone =
+                Filter(Binary(Eq, Col FactBrowseSlice.SubjectColumn, Lit(Str "sites/north>s2")))
+
+            Expect.notEqual
+                (errorOf [ alone; resampledTotals ])
+                (errorOf [ resampledTotals ])
+                "the same three facts, drawn from another stream"
+        }
+
+        test "a centre per cluster names a subject twice, and is refused" {
+            let w = assertingWorld ()
+
+            Expect.equal
+                (seededDrafts w [ clusteredDays KMeansOutput.Centres ] "withinSS"
+                 |> Result.map List.length)
+                (Error(PipelineRefusal.SubjectRepeated "sites/north>s1"))
+                "one fact is one row per subject"
         }
     ]
 
@@ -799,6 +950,7 @@ let tests =
     testList "Phase 1146 — a pipeline result becomes a Computed fact" [
         refusalTests
         draftTests
+        seededStepTests
         int64Tests
         writeTests
         groundingTests

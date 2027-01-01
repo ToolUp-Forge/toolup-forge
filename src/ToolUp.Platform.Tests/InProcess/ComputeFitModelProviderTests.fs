@@ -69,6 +69,12 @@ let private hostOver (datasets: IDatasetStore option) : Host =
 
 let private freshHost () = hostOver None
 
+/// `host` with a provider that admits what `profile` does.
+let private admitting (profile: ModelPipelineProfile) (host: Host) : Host = {
+    host with
+        Provider = ComputeFitModelProvider(host.Datasets, host.Artifacts, Some profile)
+}
+
 let private schema: DatasetSchema = {
     Columns = [
         {
@@ -177,6 +183,33 @@ let private opaque: Transform list = [
     Derive("z", Call("hostModel", [ Col "x" ]))
     Fit(FitSpec.ols "y" [ "z", Col "z" ])
 ]
+
+/// `y` on `x` over forty resampled means of both, drawn from `seed`.
+let private resampledUnder (seed: Slot<int64>) : Transform list = [
+    Bootstrap {
+        BootstrapSpec.create
+            [
+                {
+                    Name = "x"
+                    Fn = Mean
+                    Of = "x"
+                    Weight = None
+                }
+                {
+                    Name = "y"
+                    Fn = Mean
+                    Of = "y"
+                    Weight = None
+                }
+            ]
+            40
+            0L with
+            Seed = seed
+    }
+    Fit(FitSpec.ols "y" [ "x", Col "x" ])
+]
+
+let private resampled (seed: int64) : Transform list = resampledUnder (Slot.Lit seed)
 
 let private ok =
     function
@@ -536,6 +569,163 @@ let tests =
                 }
 
             Expect.equal refused (Error(ComputeFitRefusal.SeedNotNone 7L)) "a seed would split one model into many keys"
+        }
+
+        testCaseAsync "a seeded model pipeline is refused by its seed where the provider has no profile"
+        <| async {
+            let host = freshHost ()
+            let! training = seed host "training" trainingXs
+            let request = requestFor training (resampled 7L)
+
+            Expect.equal request.Seed 7L "a request carries the seed its pipeline states"
+
+            let! refused = ComputeFitModelProvider.fitWith host.Datasets host.Artifacts request
+            Expect.equal refused (Error(ComputeFitRefusal.SeedNotNone 7L)) "the seed, by name"
+
+            // The pipeline states the seed whatever the request says.
+            let! unstated =
+                ComputeFitModelProvider.fitWith host.Datasets host.Artifacts {
+                    request with
+                        Seed = ComputeFitModelProvider.NoSeed
+                }
+
+            Expect.equal unstated (Error(ComputeFitRefusal.SeedNotNone 7L)) "and where the request hides it"
+
+            let fits = ModelFitProviderRegistry [ host.Provider :> IModelFitProvider ]
+
+            match! ModelFitEnvelope.runFit fits host.Audit request with
+            | Error(ModelFitError.ProviderRefused(_, reason)) ->
+                Expect.stringContains reason "seed 7 is not admitted" "the envelope reports the refusal by name"
+                Expect.stringContains reason "model-pipeline profile" "and what would admit it"
+            | other -> failtestf "expected the provider's refusal; got %A" other
+        }
+
+        testCaseAsync "under a profile a seeded model pipeline fits, records its seed and reproduces its bytes"
+        <| async {
+            let one = freshHost () |> admitting ModelPipelineProfile.bootstrapUnderAnySeed
+            let other = freshHost () |> admitting ModelPipelineProfile.bootstrapUnderAnySeed
+            let! trainingOne = seed one "training" trainingXs
+            let! trainingOther = seed other "training" trainingXs
+            let! a, artifact = fitAndRegister one trainingOne (resampled 7L)
+            let! b, _ = fitAndRegister other trainingOther (resampled 7L)
+
+            Expect.equal artifact.CompositeKey.Seed 7L "the registered model records its seed"
+            Expect.equal a.Diagnostics["n"] 40.0 "the fit is over the forty replicates"
+            Expect.equal b.CompositeKey a.CompositeKey "one key on both hosts"
+            Expect.equal b.ArtifactRef a.ArtifactRef "and the same bytes"
+
+            let! stored = one.Artifacts.GetContent("team-1", a.ArtifactRef.ContentHash)
+            let! storedOther = other.Artifacts.GetContent("team-1", b.ArtifactRef.ContentHash)
+            Expect.isGreaterThan (stored |> ok).Length 0 "the artifact is stored"
+            Expect.equal (storedOther |> ok) (stored |> ok) "byte for byte"
+
+            let! c, _ = fitAndRegister one trainingOne (resampled 8L)
+            Expect.notEqual c.CompositeKey.Hash a.CompositeKey.Hash "another seed is another model"
+            Expect.notEqual c.Diagnostics["sigma"] a.Diagnostics["sigma"] "and another fit"
+
+            // Scoring asks no profile: the stored artifact was admitted when
+            // it was fitted, and its step draws again over the scored rows.
+            let plain = {
+                one with
+                    Provider = ComputeFitModelProvider(one.Datasets, one.Artifacts)
+            }
+
+            let! holdout = seed one "holdout" holdoutXs
+            let! approved = approve plain a.CompositeKey.Hash
+            let! _, first = scoreRows plain approved holdout
+            let! _, again = scoreRows plain approved holdout
+            Expect.equal first.Length 40 "a prediction per replicate of the scored rows"
+            Expect.equal again first "the same for the same seed"
+        }
+
+        testCaseAsync "a profile that fixes its seeds refuses every other, by name"
+        <| async {
+            let host =
+                freshHost () |> admitting (ModelPipelineProfile.bootstrapUnder [ 11L; 13L ])
+
+            let profile = Some(ModelPipelineProfile.bootstrapUnder [ 11L; 13L ])
+            let! training = seed host "training" trainingXs
+
+            let fit (request: FitRequest) =
+                ComputeFitModelProvider.fitUnder profile host.Datasets host.Artifacts request
+
+            let! admitted = fit (requestFor training (resampled 11L))
+            Expect.equal (admitted |> ok).CompositeKey.Seed 11L "a declared seed"
+
+            let! refused = fit (requestFor training (resampled 7L))
+            Expect.equal refused (Error(ComputeFitRefusal.SeedNotNone 7L)) "one it does not declare"
+
+            let! crossed =
+                fit {
+                    requestFor training (resampled 11L) with
+                        Seed = 13L
+                }
+
+            Expect.equal
+                crossed
+                (Error(ComputeFitRefusal.SeedNotNone 13L))
+                "a key never records a seed the pipeline does not draw from"
+
+            let! undrawn =
+                fit {
+                    requestFor training linear with
+                        Seed = 11L
+                }
+
+            Expect.equal undrawn (Error(ComputeFitRefusal.SeedNotNone 11L)) "nor one no step draws from"
+
+            let! plain = fit (requestFor training linear)
+            Expect.equal (plain |> ok).CompositeKey.Seed ComputeFitModelProvider.NoSeed "an unseeded fit is unchanged"
+
+            let! zero =
+                ComputeFitModelProvider.fitUnder
+                    (Some ModelPipelineProfile.bootstrapUnderAnySeed)
+                    host.Datasets
+                    host.Artifacts
+                    (requestFor training (resampled 0L))
+
+            Expect.equal zero (Error(ComputeFitRefusal.SeedNotNone 0L)) "zero spells no seed, so none states it"
+        }
+
+        testCaseAsync "a seed no key could record, and a clustering, are refused under every profile"
+        <| async {
+            let host = freshHost ()
+            let! training = seed host "training" trainingXs
+
+            let reasonOf (pipeline: Transform list) =
+                match ComputeFitModelProvider.request training pipeline [] SubmitterClass.Human with
+                | Error(ComputeFitRefusal.NotAFit reason) -> reason
+                | other -> failtestf "expected the pipeline's refusal; got %A" other
+
+            Expect.stringContains (reasonOf (resampledUnder (Slot.Param "s"))) "parameter 's'" "a seed nothing binds"
+
+            Expect.stringContains
+                (reasonOf (List.head (resampled 7L) :: resampled 7L))
+                "more than one bootstrap"
+                "two draws under one recorded seed"
+
+            let clustered = [
+                KMeans(KMeansSpec.create [ "x", Col "x" ] 2 7L)
+                Fit(FitSpec.ols "y" [ "cluster", Col "cluster" ])
+            ]
+
+            Expect.stringContains (reasonOf clustered) "kmeans" "a cluster number means nothing on another frame"
+
+            // A request built around `request` meets the same refusal.
+            let! refused =
+                ComputeFitModelProvider.fitUnder
+                    (Some ModelPipelineProfile.bootstrapUnderAnySeed)
+                    host.Datasets
+                    host.Artifacts
+                    {
+                        requestFor training linear with
+                            SpecRef = ComputeFitModelProvider.spec clustered |> ok
+                            Seed = 7L
+                    }
+
+            match refused with
+            | Error(ComputeFitRefusal.NotAFit reason) -> Expect.stringContains reason "kmeans" "by name"
+            | other -> failtestf "expected the clustering's refusal; got %A" other
         }
 
         testCaseAsync "a pipeline reading a host function is refused, naming the column"

@@ -30,6 +30,11 @@ module ToolUp.Platform.Tests.InProcess.PipelineToolTests
 //      draws the reference evaluator's grid, and says how a reader whose gate
 //      differs sees a different result.
 //
+//   6. **The seeded steps.** Under a profile admitting them, each output of
+//      `kmeans` and `bootstrap` answers the same bytes for one seed, states
+//      the columns it reads and the lineage of each column it answers, and is
+//      refused by name over its bound, with no seed, or with a parameter.
+//
 // The egress instances (a withheld value, a denied principal) live in the
 // disclosure egress pack beside every other door.
 
@@ -818,6 +823,408 @@ let private modelTests =
         }
     ]
 
+// ─── 7. The seeded steps ────────────────────────────────────────────
+
+let private seededProfile =
+    PipelineProfile.defaultProfile
+    |> PipelineProfile.withSteps PipelineProfile.seededSteps
+
+let private subjectKey = [ FactBrowseSlice.SubjectColumn ]
+
+let private aggregate (name: string) (fn: AggFn) (source: string) (weight: string option) : Agg = {
+    Name = name
+    Fn = fn
+    Of = source
+    Weight = weight
+}
+
+let private total = aggregate "total" Sum "revenue" None
+let private days = aggregate "days" Count FactBrowseSlice.RowColumn None
+
+/// Two clusters per subject over revenue and the row's position.
+let private clustered (output: KMeansOutput) (seed: int64) : Transform =
+    KMeans {
+        KMeansSpec.create [ "money", Col "revenue"; "at", Col FactBrowseSlice.RowColumn ] 2 seed with
+            GroupBy = subjectKey
+            Silhouette = (output = KMeansOutput.Summary)
+            Output = output
+    }
+
+/// Forty resamples of each subject's rows.
+let private resampled (output: BootstrapOutput) (seed: int64) : Transform =
+    Bootstrap {
+        BootstrapSpec.create [ total; days ] 40 seed with
+            GroupBy = subjectKey
+            Level = Some 0.9
+            Output = output
+    }
+
+/// Each output of each seeded step, by name, with the rows it answers over
+/// two subjects of three days each.
+let private seededOutputs: (string * (int64 -> Transform) * int) list = [
+    "assignments", clustered KMeansOutput.Assignments, 6
+    "centres", clustered KMeansOutput.Centres, 4
+    "clustering summary", clustered KMeansOutput.Summary, 2
+    "replicates", resampled BootstrapOutput.Replicates, 80
+    "resampling summary", resampled BootstrapOutput.Summary, 4
+]
+
+let private seededAnswer (w: World) (pipeline: Transform list) =
+    underProfile seededProfile w (revenueArgs pipeline)
+
+let private seededResult (w: World) (pipeline: Transform list) : PipelineToolResult =
+    match seededAnswer w pipeline with
+    | Ok result -> result
+    | Error refusal -> failtestf "expected a result, got %s" (PipelineRefusal.describe refusal)
+
+/// Each output column's lineage over the three seeded days' slice.
+let private lineageOf (w: World) (pipeline: Transform list) : Map<string, Set<string>> =
+    match PipelineTool.lineageOf (sliceTable w 3).Schema pipeline with
+    | Ok lineage -> lineage
+    | Error refusal -> failtestf "no lineage: %s" (PipelineRefusal.describe refusal)
+
+let private failureOf (answer: Result<PipelineToolResult, PipelineRefusal>) : string =
+    match refusalOf answer with
+    | PipelineRefusal.EvaluationFailed reason -> reason
+    | other -> failtestf "expected the evaluation's refusal, got %A" other
+
+let private seededTests =
+    testList "the seeded steps" [
+
+        for name, step, rows in seededOutputs do
+            test (sprintf "%s: one seed answers the same bytes twice, and the reference evaluator's" name) {
+                let pipeline = [ step 7L ]
+                let first = seededResult (world ()) pipeline
+                let w = world ()
+                let again = seededResult w pipeline
+
+                Expect.equal first.Rows rows "the table has its rows"
+                Expect.equal (tableOf again) (tableOf first) "the same table in another world"
+                Expect.equal again.PipelineHash first.PipelineHash "under one hash"
+                Expect.isEmpty again.Withheld "nothing withheld"
+
+                match DataFrame.evalPipeline pipeline (sliceTable w 3) with
+                | Ok expected -> Expect.equal (tableOf again) expected "the evaluator's own table"
+                | Error e -> failtestf "%s" (DataFrame.errorString e)
+            }
+
+        test "another seed is another pipeline, and draws other rows" {
+            let w = world ()
+            let one = seededResult w [ resampled BootstrapOutput.Replicates 7L ]
+            let other = seededResult w [ resampled BootstrapOutput.Replicates 8L ]
+
+            Expect.notEqual other.PipelineHash one.PipelineHash "the seed is in the hash"
+            Expect.notEqual (cells "total" (tableOf other)) (cells "total" (tableOf one)) "and decides the draws"
+        }
+
+        test "a clustering reads its keys and every feature, and states the lineage of each output's columns" {
+            let w = world ()
+            let drawn = set [ "subject"; "revenue"; "row" ]
+            let keyed = set [ "subject" ]
+
+            Expect.equal
+                (PipelineTool.namesRead [ clustered KMeansOutput.Centres 7L ])
+                (Ok [ "subject"; "revenue"; "row" ])
+                "the columns read"
+
+            let assigned = lineageOf w [ clustered KMeansOutput.Assignments 7L ]
+            Expect.equal assigned["cluster"] drawn "a row's cluster is every feature's"
+            Expect.equal assigned["revenue"] (set [ "revenue" ]) "a carried column keeps its own"
+            Expect.equal assigned["period_from"] (set [ "period_from" ]) "and so does one no feature reads"
+
+            Expect.equal
+                (lineageOf w [ clustered KMeansOutput.Centres 7L ])
+                (Map [
+                    "subject", keyed
+                    "cluster", keyed
+                    "money", drawn
+                    "at", drawn
+                    "size", drawn
+                    "withinSS", drawn
+                ])
+                "a centre's number restates the step; its figures are the clustering's"
+
+            Expect.equal
+                (lineageOf w [ clustered KMeansOutput.Summary 7L ])
+                (Map [
+                    "subject", keyed
+                    "k", keyed
+                    "restarts", keyed
+                    "seed", keyed
+                    "iterations", drawn
+                    "withinSS", drawn
+                    "converged", drawn
+                    "silhouette", drawn
+                ])
+                "the step's own literals, and what the clustering found"
+        }
+
+        test "a resampling reads its keys, its units and every aggregate's columns, and states each column's lineage" {
+            let w = world ()
+
+            let weighted (output: BootstrapOutput) =
+                Bootstrap {
+                    BootstrapSpec.create [ aggregate "mean" WeightedMean "revenue" (Some "row"); days ] 40 7L with
+                        GroupBy = subjectKey
+                        Cluster = Some "period_from"
+                        Output = output
+                }
+
+            Expect.equal
+                (PipelineTool.namesRead [ weighted BootstrapOutput.Summary ])
+                (Ok [ "subject"; "period_from"; "revenue"; "row" ])
+                "a weight is read beside its source"
+
+            Expect.equal
+                (lineageOf w [ weighted BootstrapOutput.Replicates ])
+                (Map [
+                    "subject", set [ "subject" ]
+                    "replicate", set [ "subject" ]
+                    "mean", set [ "subject"; "period_from"; "revenue"; "row" ]
+                    "days", set [ "subject"; "period_from"; "row" ]
+                ])
+                "each aggregate reads its own columns and the units drawn"
+
+            let everything = set [ "subject"; "period_from"; "revenue"; "row" ]
+
+            Expect.equal
+                (lineageOf w [ weighted BootstrapOutput.Summary ])
+                (Map [
+                    "subject", set [ "subject" ]
+                    "aggregate", set [ "subject" ]
+                    "estimate", everything
+                    "std_error", everything
+                ])
+                "a summary holds every aggregate in one column"
+        }
+
+        test "a seeded figure reads what ordered and what kept its rows" {
+            let w = world ()
+
+            let ordered =
+                lineageOf w [
+                    Transform.sortBy [ "period_to", Desc ]
+                    resampled BootstrapOutput.Replicates 7L
+                ]
+
+            Expect.equal ordered["days"] (set [ "subject"; "row"; "period_to" ]) "the draws walk the rows in order"
+            Expect.equal ordered["replicate"] (set [ "subject" ]) "a literal does not"
+
+            let kept =
+                lineageOf w [
+                    Filter(Binary(Gt, Col "revenue", Lit(Decimal "1100")))
+                    resampled BootstrapOutput.Replicates 7L
+                ]
+
+            Expect.equal kept["replicate"] (set [ "subject"; "revenue" ]) "a row filter reaches every column"
+        }
+
+        test "a withheld cell withholds the resampled figures that read it and leaves the rest" {
+            let w = world ()
+            withheldOne w
+
+            let result = seededResult w [ resampled BootstrapOutput.Replicates 7L ]
+            let table = tableOf result
+
+            Expect.equal
+                result.Withheld
+                [
+                    {
+                        PipelineWithheldColumn.Column = "total"
+                        Metrics = [ "revenue" ]
+                        Withheld = trade1
+                    }
+                ]
+                "only the total reads revenue"
+
+            Expect.equal (cells "total" table |> List.distinct) [ Null ] "its cells are empty"
+            Expect.equal (cells "days" table |> List.distinct) [ Int 3 ] "the counts are intact"
+            Expect.equal (cells "replicate" table |> List.distinct |> List.length) 40 "and so are the replicates"
+        }
+
+        test "a clustering over a withheld cell is refused, and filtering it out withholds every column" {
+            let w = world ()
+            withheldOne w
+
+            let step =
+                KMeans {
+                    KMeansSpec.create [ "money", Col "revenue" ] 2 7L with
+                        Output = KMeansOutput.Centres
+                }
+
+            Expect.stringContains
+                (failureOf (seededAnswer w [ step ]))
+                "the feature 'money' is null"
+                "the evaluator's own refusal, never a partial clustering"
+
+            let filtered =
+                seededResult w [ Filter(Binary(Gt, Col "revenue", Lit(Decimal "0"))); step ]
+
+            Expect.equal
+                (filtered.Withheld |> List.map _.Column)
+                [ "cluster"; "money"; "size"; "withinSS" ]
+                "a clustering of the rows that were left is partial, whole"
+        }
+
+        test "a seed, a cluster count or a replicate count written as a parameter is refused as unbound" {
+            let w = world ()
+
+            let refused (step: Transform) = refusalOf (seededAnswer w [ step ])
+
+            let kmeans = KMeansSpec.create [ "money", Col "revenue" ] 2 7L
+            let bootstrap = BootstrapSpec.create [ total ] 40 7L
+
+            for name, step in
+                [
+                    "s", KMeans { kmeans with Seed = Slot.Param "s" }
+                    "k", KMeans { kmeans with K = Slot.Param "k" }
+                    "s", Bootstrap { bootstrap with Seed = Slot.Param "s" }
+                    "b",
+                    Bootstrap {
+                        bootstrap with
+                            Replicates = Slot.Param "b"
+                    }
+                ] do
+                Expect.equal (refused step) (PipelineRefusal.UnboundParameter(1, [ name ])) "nothing binds it"
+        }
+
+        test "a seeded step with no seed is refused as malformed, at its position" {
+            let w = world ()
+
+            for name, step, _ in seededOutputs do
+                let args = revenueArgs [ Transform.limit 6 0; step 7L ]
+                let unseeded = args.Replace(",\"seed\":\"7\"", "")
+                Expect.notEqual unseeded args (sprintf "%s: the seed was written" name)
+
+                match refusalOf (underProfile seededProfile w unseeded) with
+                | PipelineRefusal.MalformedPipeline(Some 2, reason) ->
+                    Expect.stringContains reason "seed" (sprintf "%s: names the field" name)
+                | other -> failtestf "%s: expected step 2 malformed, got %A" name other
+        }
+
+        test "a seeded step over its bound is refused before it runs, naming the step and the bound" {
+            let w = world ()
+
+            let summary (replicates: int) =
+                Bootstrap {
+                    BootstrapSpec.create [ total ] replicates 7L with
+                        Output = BootstrapOutput.Summary
+                }
+
+            Expect.equal
+                (failureOf (seededAnswer w [ Transform.limit 6 0; summary 1_000_000 ]))
+                "step 2 takes the values the pipeline's bootstrap steps read to 6000000, over the bound of 5000000; narrow the slice or ask for fewer replicates, since a longer computation belongs to a job"
+                "six rows by a million replicates"
+
+            let endless =
+                KMeans {
+                    KMeansSpec.create [ "money", Col "revenue" ] Int32.MaxValue 7L with
+                        Restarts = Int32.MaxValue
+                        MaxIterations = Int32.MaxValue
+                }
+
+            Expect.stringContains
+                (failureOf (seededAnswer w [ endless ]))
+                "over the bound of 1000000000; narrow the slice or ask for fewer clusters, restarts or passes"
+                "counted past every integer's range"
+
+            // 700,000 replicates of six rows read 4.2 million values, inside
+            // the bound, and write 1.4 million cells, which takes it over.
+            let table = Bootstrap(BootstrapSpec.create [ total ] 700_000 7L)
+
+            Expect.stringContains (failureOf (seededAnswer w [ table ])) "to 5600000," "the table written is counted"
+
+            // A silhouette reads every pair of the 35,000 replicates.
+            let paired =
+                KMeans {
+                    KMeansSpec.create [ "total", Col "total" ] 2 7L with
+                        Silhouette = true
+                        Output = KMeansOutput.Summary
+                }
+
+            Expect.stringContains
+                (failureOf (seededAnswer w [ Bootstrap(BootstrapSpec.create [ total ] 35_000 7L); paired ]))
+                "step 2 takes the values the pipeline's kmeans steps read to 1232000000,"
+                "the pairs are counted beside the passes"
+        }
+
+        test "a seeded step is measured over the rows it is given, and the steps of one verb together" {
+            let w = world ()
+
+            let summary (replicates: int) (agg: Agg) =
+                Bootstrap {
+                    BootstrapSpec.create [ agg ] replicates 7L with
+                        Output = BootstrapOutput.Summary
+                }
+
+            // Over the six-row slice a million replicates are refused; over
+            // the one row the limit leaves they are not, and the refusal is
+            // the next resampling's.
+            let twice = [
+                Transform.limit 1 0
+                summary 1_000_000 total
+                summary 4_500_000 (aggregate "again" Mean "estimate" None)
+            ]
+
+            Expect.stringContains
+                (failureOf (seededAnswer w twice))
+                "step 3 takes the values the pipeline's bootstrap steps read to 5500000,"
+                "the second step is over with the first"
+        }
+
+        test "a replicates table over the result cap is refused naming the cap" {
+            let w = world ()
+
+            refusedWith
+                (PipelineRefusal.ResultOverCap(26000, FactBrowseApi.MaxSliceCells))
+                (seededAnswer w [ Bootstrap(BootstrapSpec.create [ total ] 13_000 7L) ])
+        }
+
+        test "a pipeline cut to some columns draws them exactly as the whole does" {
+            let w = world ()
+
+            let cut (columns: string list) (pipeline: Transform list) =
+                match PipelineTool.cutTo columns [] pipeline with
+                | Ok steps -> steps
+                | Error refusal -> failtestf "no cut: %s" (PipelineRefusal.describe refusal)
+
+            let unread = Derive("unread", Binary(Mul, Col "row", Lit(Int 2)))
+
+            for name, step, rows in seededOutputs do
+                let whole = [ unread; step 7L ]
+                let kept = cut [ "subject"; "cluster"; "total"; "estimate" ] whole
+
+                // A clustering's summary and a resampling have no cluster, and
+                // a clustering no total: the cut answers the ones there are.
+                let figures =
+                    [ "subject"; "cluster"; "total"; "estimate" ]
+                    |> List.filter (fun c -> List.contains c (seededResult w whole).Columns)
+
+                Expect.equal kept [ step 7L ] (sprintf "%s: the unread column goes and the step stays" name)
+                Expect.equal (seededResult w kept).Rows rows (sprintf "%s: every row" name)
+
+                for column in figures do
+                    Expect.equal
+                        (cells column (tableOf (seededResult w kept)))
+                        (cells column (tableOf (seededResult w whole)))
+                        (sprintf "%s: '%s' is the whole pipeline's" name column)
+
+            Expect.isEmpty
+                (cut [ "revenue" ] [ clustered KMeansOutput.Assignments 7L ])
+                "a clustering whose clusters nothing reads goes"
+        }
+
+        test "a seeded step leads no roll-up, and is named by its wire spelling" {
+            match
+                PipelineTool.leadingRollUp [ "region"; "site" ] [ "revenue" ] FactPeriodGrain.Native [
+                    clustered KMeansOutput.Centres 7L
+                ]
+            with
+            | Error reason -> Expect.stringContains reason "is a kmeans, not a groupBy" "the step's spelling"
+            | Ok depth -> failtestf "expected no roll-up, got depth %d" depth
+        }
+    ]
+
 let tests =
     testList "Phase 1145 — evaluate_pipeline computes over a gated fact slice" [
         refusalTests
@@ -826,4 +1233,5 @@ let tests =
         answerTests
         blockTests
         modelTests
+        seededTests
     ]

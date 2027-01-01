@@ -2700,7 +2700,9 @@ let prompt =
   source), or `param` and `now` (nothing binds them), except that the model switch,
   `PipelineProfile.withModels`, admits `fit` and `predict`, a `predict` reading a model fitted over the
   request's own table. It is off by default; an exploratory prediction is a computation, not a forecast
-  ([grounded-narratives.md](grounded-narratives.md), "Seasonal and event forecasts").
+  ([grounded-narratives.md](grounded-narratives.md), "Seasonal and event forecasts"). The two seeded
+  verbs, `kmeans` and `bootstrap`, run only under a profile that names them
+  ([below](#the-seeded-steps-a-clustering-and-a-resampling)).
 - **The fragment is rendered once**, at registration: one line per admitted verb and expression with
   its wire spelling and an example, then the operators, the functions and any narrowed fields. Every
   example decodes through `DataFrameCodec` and encodes back to the same bytes, which a test holds. The
@@ -2715,8 +2717,8 @@ let prompt =
   > `evaluate_pipeline refused the request: step 3 uses the verb 'pivot', which this deployment's pipeline profile does not admit; the verbs it admits are 'filter', 'project', 'derive', 'groupBy', 'sort', 'limit', 'window', so rewrite the step with those.`
 
   The answering form (`PipelineAnsweringTool`), the asserting form and a reader's re-run read the
-  profile the deployment registered. With no profile, nothing changes: the full algebra, refused as
-  before.
+  profile the deployment registered. With no profile, the full algebra is read but for the two seeded
+  verbs, which are refused by name.
 - **A join only through a relation check.** A profile admits `join` only with a relation check
   (`PipelineProfile.withRelationCheck`): a function from the caller and the join step
   (`PipelineJoin`: its position, the request's table, the joined table, the keys and the kind) to
@@ -2736,6 +2738,94 @@ refuses two (a `pivot`, a parameter) and the default profile six (also `distinct
 `unpivot`). A scripted turn does not read the prompt, so this is the cost side only: what the profile
 refuses of an unchanged script. Whether the fragment lowers a live model's refusal rate is measured
 with a live provider. Migration note: [`docs/migrations/1147-compute-profile.md`](../migrations/1147-compute-profile.md).
+
+#### The seeded steps: a clustering and a resampling
+
+`kmeans` clusters rows over named features, and `bootstrap` resamples rows, or whole units of them, and
+computes aggregates over every resample. Both draw at random from a seed the step must state, on a
+generator pinned in the evaluator, so one pipeline over one slice answers the same bytes on every host.
+The seed is part of the pipeline, so it is part of the pipeline's hash: another seed is another
+computation, and an asserted figure's method names which.
+
+A deployment opts in by naming the verbs in its profile. The default profile admits neither, and where
+no profile is registered, or in a registered view, both are refused by name:
+
+```fsharp skip=fragment
+PipelineProfile.defaultProfile
+|> PipelineProfile.withSteps PipelineProfile.seededSteps
+|> PipelineProfile.register
+```
+
+**What each output is to the pipeline.** Neither step reads another source: the slice stays the only one.
+`kmeans` reads its group keys and every column its features read. `bootstrap` reads its group keys, its
+`cluster` column and every column its aggregates read, a weight included. "The draws' columns" below are
+the group keys and whatever decided the order of the rows, because the draws walk the rows in order.
+Whatever decided which rows survive joins every column's lineage, as after any step.
+
+| Output | One row per | Columns that restate the step | What the other columns read |
+|---|---|---|---|
+| `kmeans`, `assignments` | input row | none | `cluster`: every feature and the draws' columns. Each input column keeps its own lineage |
+| `kmeans`, `centres` | group and cluster | `cluster` | the centre's coordinates, `size` and `withinSS`: every feature, because all the features place a centre together, and the draws' columns |
+| `kmeans`, `summary` | group | `k`, `restarts`, `seed` | `iterations`, `withinSS`, `converged` and `silhouette`: every feature and the draws' columns |
+| `bootstrap`, `replicates` | group and replicate | `replicate` | an aggregate's column: that aggregate's columns, the `cluster` column and the draws' columns |
+| `bootstrap`, `summary` | group and aggregate | `aggregate` | `estimate`, `std_error`, `lower` and `upper`: every aggregate's columns, the `cluster` column and the draws' columns, because one column holds them all |
+
+A group key keeps its own lineage. A column that restates the step holds the step's own literals, so it
+reads only the keys and what decided the rows.
+
+**No output is local to a subject**, even grouped by one. Each group draws the stream its position among
+the groups names, so a subject's figures move when a subject before it enters or leaves the slice, its own
+facts unchanged. An asserted figure therefore names every fact its column reads as an input, never the
+subject's own alone.
+
+**How the release rules apply.** No rule is added for these steps.
+
+- The gate has judged every cell of the slice for this principal before a step draws from it, so a row of
+  `assignments` shows nothing a row of the slice does not, and a replicate, however many times it repeats a
+  row, holds only cells the principal may read.
+- The [withheld rule](#evaluate_pipeline-the-model-writes-a-computation-not-a-number-phase-1145) reads the
+  lineage in the table: a column that reads a metric with a withheld cell is withheld, and the others
+  stand. A count over the resampled rows stands beside a withheld total.
+- A withheld cell is null, and a clustering refuses a null feature, as a resampling's summary refuses a
+  replicate with no value: the evaluation fails by name (`EvaluationFailed`) rather than answer a partial
+  figure. Filtering the nulls out first makes every later column read the metric, so every column is withheld.
+- The result cap (`ResultOverCap`) bounds `assignments` and `replicates` like any result. A `replicates`
+  table another step reduces is bounded by the cost below instead.
+
+**What a seeded step may cost.** The steps before a seeded step are evaluated, and the step is measured over
+the rows they leave it, before it runs. The steps of one verb are counted together over the pipeline:
+
+| Verb | What is counted | The bound |
+|---|---|---|
+| `kmeans` | rows by features by clusters by restarts by the most passes, and, for a `summary` with a silhouette, every pair of a group's rows by features | `PipelineTool.MaxClusteringReads`, 1,000,000,000 |
+| `bootstrap` | rows by replicates by aggregates, and, for `replicates`, the cells of the table it answers | `PipelineTool.MaxResamplingReads`, 5,000,000 |
+
+Over either, the request is refused (`EvaluationFailed`) naming the step, the count and the bound. Each bound
+is a second or two of one core. They differ because one value of a distance is an addition and a
+multiplication, and one value of a resample is a cell gathered and folded. A longer computation belongs to a
+job, not to a tool call.
+
+**Seeds and counts are literals.** A seed, a `k` or a replicate count written as a parameter is refused as an
+unbound parameter, and a step with no seed does not decode, so it is refused as malformed at its position.
+
+**A model pipeline has a profile of its own.** The pipeline a model is fitted by
+(`ComputeFitModelProvider`, whose specification ends in a `fit`) may carry one seeded `bootstrap` step
+before the fit, under a `ModelPipelineProfile` given to the provider. It is kept apart from the assistant's
+profile, so admitting a resampling to one never admits it to the other:
+
+```fsharp skip=fragment
+let provider =
+    ComputeFitModelProvider(datasets, artifacts, Some(ModelPipelineProfile.bootstrapUnder [ 20270101L ]))
+```
+
+`bootstrapUnder` fixes the seeds in advance, which leaves no seed to choose by its result;
+`bootstrapUnderAnySeed` admits any. `ComputeFitModelProvider.request` carries the seed the pipeline states,
+and the fitted model's composite key records it. A seed the profile does not admit, any seed where the
+provider has no profile, a seed the request and the pipeline do not both state, and zero, which the key
+reads as no seed, are refused by name (`ComputeFitRefusal.SeedNotNone`). The step runs again over the rows a
+score is given, from the same seed, as a grouping before a fit does, so a score has one prediction per
+resample. A `kmeans` step is refused under every profile: it would number its clusters afresh over the
+scored rows, and the coefficient of a training cluster would be read for another.
 
 #### Asserting a result: a derived figure becomes a fact (Phase 1146)
 
@@ -2770,7 +2860,8 @@ Without the line the argument is absent from the declaration, and a request carr
 - **Each fact names its inputs.** Its evidence lists every slice fact the row was computed from as
   `fact:<id>` (`FactInput`). Where the pipeline is subject-local, those are the facts of the row's own
   subject. That means every aggregation keeps the subject among its keys, every window partitions by it,
-  no `limit` precedes an aggregation, and the column reads no ranking or row position. Otherwise they are
+  no `limit` precedes an aggregation, no step is [seeded](#the-seeded-steps-a-clustering-and-a-resampling),
+  and the column reads no ranking or row position. Otherwise they are
   every fact the column reads. Both are supersets of what the value depends on, never subsets. A row
   whose value reads no fact is refused: its inputs cannot be named.
 - **Refused by name:** a column the result lacks; a withheld column (its values are partial); a

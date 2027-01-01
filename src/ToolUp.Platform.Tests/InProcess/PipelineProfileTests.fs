@@ -24,6 +24,8 @@ module ToolUp.Platform.Tests.InProcess.PipelineProfileTests
 //      columns that read it, and only those.
 //   5. **The measurement.** The default fragment's size, and the refusal count
 //      over a scripted set of analysis pipelines with and without the profile.
+//   6. **The seeded verbs.** `kmeans` and `bootstrap` run only under a profile
+//      that admits them, and its expression rules reach a clustering's features.
 
 open System
 open Expecto
@@ -319,11 +321,9 @@ let fragmentTests =
     testList "Pipeline profile fragment" [
 
         test "every Transform and ColExpr case has an example, and every operator and function a name" {
-            let offered = exampleCases PipelineProfile.stepExamples
-            let notOffered = exampleCases PipelineProfile.notOfferedExamples
-
-            Expect.equal (Set.union offered notOffered) (caseNames<Transform> ()) "every verb, offered or not yet"
-            Expect.isEmpty (Set.intersect offered notOffered) "no verb both offered and not yet offered"
+            Expect.equal (exampleCases PipelineProfile.stepExamples) (caseNames<Transform> ()) "every verb"
+            Expect.isEmpty PipelineProfile.notOfferedExamples "and none offered under no profile"
+            Expect.isEmpty PipelineProfile.notOfferedSteps "by name either"
 
             Expect.equal (exampleCases PipelineProfile.expressionExamples) (caseNames<ColExpr> ()) "every expression"
 
@@ -809,15 +809,19 @@ let measurementTests =
         }
     ]
 
-// ─── The verbs forge does not yet offer ─────────────────────────────
+// ─── 6. The seeded verbs ────────────────────────────────────────────
 
-let private clustering: Transform list = [
-    Filter(Binary(Gt, Col "revenue", Lit(Decimal "0")))
-    KMeans(KMeansSpec.create [ "revenue", Col "revenue" ] 2 7L)
+let private positive = Filter(Binary(Gt, Col "revenue", Lit(Decimal "0")))
+
+let private clusteringOn (feature: ColExpr) : Transform list = [
+    positive
+    KMeans(KMeansSpec.create [ "revenue", feature ] 2 7L)
 ]
 
+let private clustering: Transform list = clusteringOn (Col "revenue")
+
 let private resampling: Transform list = [
-    Filter(Binary(Gt, Col "revenue", Lit(Decimal "0")))
+    positive
     Bootstrap(
         BootstrapSpec.create
             [
@@ -833,35 +837,96 @@ let private resampling: Transform list = [
     )
 ]
 
-let notOfferedTests =
-    testList "Pipeline profile verbs not yet offered" [
+/// The default profile, with the seeded verbs admitted.
+let private seededProfile: PipelineProfile =
+    PipelineProfile.defaultProfile
+    |> PipelineProfile.withSteps PipelineProfile.seededSteps
 
-        test "a profile naming kmeans or bootstrap is refused at registration" {
-            let refusals =
-                refusalsOf (
-                    PipelineProfile.named "clusters"
-                    |> PipelineProfile.withSteps [ "filter"; "kmeans"; "bootstrap" ]
+let seededTests =
+    testList "Pipeline profile seeded verbs" [
+
+        test "a profile naming kmeans and bootstrap registers, and its fragment says how each is written" {
+            let fragment = (registered seededProfile).Fragment
+
+            Expect.equal
+                (examplesUnder "Verbs" fragment |> List.map fst)
+                (defaultVerbs @ [ "kmeans"; "bootstrap" ])
+                "a line for each"
+
+            Expect.stringContains fragment "Seeded steps: a step that draws at random states its `seed`" "the seed rule"
+            Expect.stringContains fragment "`assignments`" "a clustering's tables"
+            Expect.stringContains fragment "`replicates`" "a resampling's tables"
+
+            let one =
+                (registered (PipelineProfile.defaultProfile |> PipelineProfile.withSteps [ "bootstrap" ])).Fragment
+
+            Expect.stringContains one "Seeded steps:" "the rule is there for one of them"
+            Expect.isFalse (one.Contains "kmeans") "and names only the one admitted"
+
+            Expect.isFalse
+                ((registered PipelineProfile.defaultProfile).Fragment.Contains "Seeded steps:")
+                "and the default profile has no such rule"
+        }
+
+        test "every field of a seeded verb can be named by a profile" {
+            Expect.equal
+                PipelineProfile.knownFields["bootstrap"]
+                (set [ "groupBy"; "cluster"; "replicates"; "seed"; "aggregates"; "level"; "output" ])
+                "the optional fields too"
+
+            Expect.equal
+                PipelineProfile.knownFields["kmeans"]
+                (set [
+                    "groupBy"
+                    "features"
+                    "standardise"
+                    "k"
+                    "restarts"
+                    "maxIterations"
+                    "seed"
+                    "silhouette"
+                    "output"
+                ])
+                "every field of a clustering"
+        }
+
+        test "the profile's expression and function rules apply inside a clustering's features" {
+            let w = world ()
+            let profile = registered seededProfile
+
+            let refused (feature: ColExpr) =
+                refusalOf (answerUnder (Some profile) w (revenueArgs (clusteringOn feature)))
+
+            match refused (ApplyFn(Ln, [ Cast(FloatType, Col "revenue") ])) with
+            | PipelineRefusal.OutsideProfile(2, "function", "ln", _) -> ()
+            | other -> failtestf "expected the function refusal, got %A" other
+
+            match
+                refused (
+                    Rounded(
+                        Col "revenue",
+                        {
+                            Scale = Slot.Lit 2
+                            Mode = RoundingMode.HalfEven
+                        }
+                    )
                 )
+            with
+            | PipelineRefusal.OutsideProfile(2, "expression", "rounded", _) -> ()
+            | other -> failtestf "expected the expression refusal, got %A" other
+
+            let inside = clusteringOn (ApplyFn(Abs, [ Col "revenue" ]))
 
             Expect.equal
-                refusals
-                [
-                    PipelineProfileRefusal.UnknownStep "bootstrap"
-                    PipelineProfileRefusal.UnknownStep "kmeans"
-                ]
-                "each by name, in the profile's step order"
-
-            Expect.equal
-                (PipelineProfileRefusal.describe (PipelineProfileRefusal.UnknownStep "kmeans"))
-                "verb 'kmeans' is not offered yet, so no profile may admit it"
-                "the text says the verb exists and is not offered"
+                (resultOf (answerUnder (Some profile) w (revenueArgs inside))).Rows
+                6
+                "an admitted function runs"
         }
 
         for name, pipeline in [ "kmeans", clustering; "bootstrap", resampling ] do
-            test (sprintf "a %s step is refused by name under the default profile, the widest, and none" name) {
+            test (sprintf "a %s step is refused by name under the default profile and under none" name) {
                 let w = world ()
                 let byDefault = registered PipelineProfile.defaultProfile
-                let wide = registered widest
 
                 Expect.equal
                     (refusalOf (answerUnder (Some byDefault) w (revenueArgs pipeline)))
@@ -869,19 +934,22 @@ let notOfferedTests =
                     "under the default profile"
 
                 Expect.equal
-                    (refusalOf (answerUnder (Some wide) w (revenueArgs pipeline)))
+                    (refusalOf (answerUnder None w (revenueArgs pipeline)))
                     (PipelineRefusal.OutsideProfile(
                         2,
                         "verb",
                         name,
-                        PipelineProfile.knownSteps |> List.filter widest.Steps.Contains
+                        PipelineProfile.knownSteps
+                        |> List.filter (fun s -> s <> "kmeans" && s <> "bootstrap")
                     ))
-                    "under a profile admitting every verb registration admits"
+                    "with no profile registered, naming neither seeded verb as admitted"
 
-                Expect.equal
-                    (refusalOf (answerUnder None w (revenueArgs pipeline)))
-                    (PipelineRefusal.OutsideProfile(2, "verb", name, PipelineProfile.knownSteps))
-                    "with no profile registered"
+                Expect.isEmpty w.Gate.Surfaces "refused before the slice was read"
+
+                Expect.isGreaterThan
+                    (resultOf (answerUnder (Some(registered seededProfile)) w (revenueArgs pipeline))).Rows
+                    0
+                    "and a profile that admits it runs it"
             }
     ]
 
@@ -892,5 +960,5 @@ let tests =
         grammarTests
         joinTests
         measurementTests
-        notOfferedTests
+        seededTests
     ]
