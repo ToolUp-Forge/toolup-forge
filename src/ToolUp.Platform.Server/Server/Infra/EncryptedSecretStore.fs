@@ -1,84 +1,128 @@
 module ToolUp.Platform.Config.EncryptedSecretStore
 
 open System
+open System.Buffers.Binary
 open System.Security.Cryptography
 open System.Text
 open ToolUp.Platform
+open ToolUp.Platform.Infra
 open ToolUp.Platform.Secrets
 
 // ─── Envelope format ─────────────────────────────────────────────
 //
-// Stored format:  base64( MAGIC || nonce (12) || ciphertext (N) || tag (16) )
+// Version 2, the format written:
+//   base64( MAGIC || VERSION2 (4) || nonce (12) || ciphertext (N) || tag (16) )
+//   with the scope and key as associated data, each length-prefixed
+// Version 1, still read:
+//   base64( MAGIC || nonce (12) || ciphertext (N) || tag (16) )
+//   with no associated data, so it opens under any scope and key
 //
-// `MAGIC` (4 bytes `TOEN`) lets the store distinguish its own
-// envelopes from legacy plaintext secrets or base64-encoded user
-// input that happens to decode successfully but doesn't follow this
-// schema. Without the magic check we'd risk false-positive decryption
-// attempts on short plaintext values that happen to be valid base64.
+// `MAGIC` (4 bytes `TOEN`) tells the store's own envelopes from plaintext.
+// A version 1 nonce is random and sits where the version 2 marker does, so
+// the marker is four bytes wide, and an envelope that carries it but does
+// not open as version 2 is tried as version 1. That second try admits
+// nothing else: a version 2 tag covers associated data version 1 lacks.
 //
 // AES-GCM with a 32-byte (AES-256) master key and per-secret random
 // 12-byte nonce. Authentication tag is 16 bytes. The master key is
 // read from the `TOOLUP_SECRETS_MASTER_KEY` environment variable
-// (base64-encoded). When the env var is absent the wrapper becomes a
-// pass-through — useful for development, logged at startup so
+// (base64-encoded). When the env var is absent the wrapper passes
+// plaintext through — useful for development, logged at startup so
 // production environments don't silently miss the protection.
 
-let private Magic = [| 0x54uy; 0x4Fuy; 0x45uy; 0x4Euy |] // "TOEN"
-let private MagicLen = 4
+let private Magic = "TOEN"B
+let private Version2Marker = "AAD2"B
 let private NonceLen = 12
 let private TagLen = 16
-let private MinEnvelopeLen = MagicLen + NonceLen + TagLen // + 0 plaintext
 
-let private magicMatches (bytes: byte[]) =
-    bytes.Length >= MagicLen
-    && bytes[0] = Magic[0]
-    && bytes[1] = Magic[1]
-    && bytes[2] = Magic[2]
-    && bytes[3] = Magic[3]
+/// Every base64 rendering of `Magic` and what follows it starts like this.
+/// Read off the text rather than the decoded bytes, so an envelope damaged
+/// past decoding is still an envelope and not a plaintext value.
+let private EnvelopePrefix = "VE9FT"
 
-let private encryptWithKey (key: byte[]) (plaintext: string) : string =
+let private isEnvelope (stored: string) =
+    // Base64 decoding skips white space, so the prefix test does too.
+    stored
+    |> Seq.filter (Char.IsWhiteSpace >> not)
+    |> Seq.truncate EnvelopePrefix.Length
+    |> Seq.toArray
+    |> String
+    |> (=) EnvelopePrefix
+
+/// The scope and key a version 2 envelope is bound to. Each is preceded by
+/// its length, so no two (scope, key) pairs share an encoding.
+let private associatedData (scopeId: string) (key: string) : byte[] =
+    let field (text: string) =
+        let bytes = Encoding.UTF8.GetBytes text
+        let length = Array.zeroCreate 4
+        BinaryPrimitives.WriteInt32BigEndian(Span length, bytes.Length)
+        Array.append length bytes
+
+    Array.append (field scopeId) (field key)
+
+let private seal (masterKey: byte[]) (scopeId: string) (key: string) (plaintext: string) : string =
     let pt = Encoding.UTF8.GetBytes plaintext
     let nonce = RandomNumberGenerator.GetBytes NonceLen
     let ct = Array.zeroCreate pt.Length
     let tag = Array.zeroCreate TagLen
-    use gcm = new AesGcm(key, TagLen)
-    gcm.Encrypt(nonce, pt, ct, tag)
-    // Pack: MAGIC || nonce || ciphertext || tag
-    let envelope = Array.zeroCreate (MagicLen + NonceLen + ct.Length + TagLen)
-    Array.blit Magic 0 envelope 0 MagicLen
-    Array.blit nonce 0 envelope MagicLen NonceLen
-    Array.blit ct 0 envelope (MagicLen + NonceLen) ct.Length
-    Array.blit tag 0 envelope (MagicLen + NonceLen + ct.Length) TagLen
-    Convert.ToBase64String envelope
+    use gcm = new AesGcm(masterKey, TagLen)
+    gcm.Encrypt(nonce, pt, ct, tag, associatedData scopeId key)
+    Convert.ToBase64String(Array.concat [ Magic; Version2Marker; nonce; ct; tag ])
 
-/// Attempt to decrypt a stored value.
-/// Returns `Ok plaintext` when the value is a well-formed envelope we
-/// can authenticate; `Error reason` otherwise (not an envelope, bad
-/// key, tampering detected). Callers treat Error as "the value was
-/// already plaintext" and pass through.
-let private tryDecryptWithKey (key: byte[]) (stored: string) : Result<string, string> =
-    try
-        let envelope = Convert.FromBase64String stored
+/// The plaintext of an envelope whose nonce starts at `nonceStart`; `None`
+/// when it is too short or does not authenticate.
+let private tryDecrypt (gcm: AesGcm) (envelope: byte[]) (nonceStart: int) (aad: byte[]) : string option =
+    let ctStart = nonceStart + NonceLen
+    let ctLen = envelope.Length - ctStart - TagLen
 
-        if envelope.Length < MinEnvelopeLen then
-            Error "too short for envelope"
-        elif not (magicMatches envelope) then
-            Error "missing envelope magic"
-        else
-            let nonce = Array.sub envelope MagicLen NonceLen
-            let ctStart = MagicLen + NonceLen
-            let tagStart = envelope.Length - TagLen
-            let ctLen = tagStart - ctStart
-            let ct = Array.sub envelope ctStart ctLen
-            let tag = Array.sub envelope tagStart TagLen
-            let pt = Array.zeroCreate ctLen
-            use gcm = new AesGcm(key, TagLen)
-            gcm.Decrypt(nonce, ct, tag, pt)
-            Ok(Encoding.UTF8.GetString pt)
-    with
-    | :? FormatException as ex -> Error $"not base64: {ex.Message}"
-    | :? CryptographicException as ex -> Error $"cryptographic failure: {ex.Message}"
-    | ex -> Error $"unexpected: {ex.Message}"
+    if ctLen < 0 then
+        None
+    else
+        let pt = Array.zeroCreate ctLen
+
+        try
+            gcm.Decrypt(
+                ReadOnlySpan(envelope, nonceStart, NonceLen),
+                ReadOnlySpan(envelope, ctStart, ctLen),
+                ReadOnlySpan(envelope, ctStart + ctLen, TagLen),
+                Span pt,
+                ReadOnlySpan aad
+            )
+
+            Some(Encoding.UTF8.GetString pt)
+        with :? AuthenticationTagMismatchException ->
+            None
+
+/// Open a stored envelope of either version for the scope and key it was
+/// read from. `Error` says why it did not open, and never carries the value.
+let private tryOpen (masterKey: byte[]) (scopeId: string) (key: string) (stored: string) : Result<string, string> =
+    if not (isEnvelope stored) then
+        Error "not an envelope"
+    else
+        try
+            let envelope = Convert.FromBase64String stored
+            use gcm = new AesGcm(masterKey, TagLen)
+
+            let asVersion1 () =
+                tryDecrypt gcm envelope Magic.Length [||]
+
+            let opened =
+                if not (envelope.AsSpan().StartsWith(ReadOnlySpan Magic)) then
+                    None
+                elif envelope.AsSpan(Magic.Length).StartsWith(ReadOnlySpan Version2Marker) then
+                    tryDecrypt gcm envelope (Magic.Length + Version2Marker.Length) (associatedData scopeId key)
+                    |> Option.orElseWith asVersion1
+                else
+                    asVersion1 ()
+
+            match opened with
+            | Some plaintext -> Ok plaintext
+            | None ->
+                Error
+                    "it does not authenticate: it was altered or cut short, was encrypted under another master key, or was copied from another scope or key"
+        with
+        | :? FormatException -> Error "it is not valid base64"
+        | :? CryptographicException as ex -> Error $"cryptographic failure: {ex.Message}"
 
 // ─── Master-key sourcing ─────────────────────────────────────────
 
@@ -142,8 +186,7 @@ let masterKeyFromEnvironment () : byte[] option =
 
 /// Generate a fresh 32-byte master key, base64-encoded. Operators call
 /// this once during deployment setup and set `TOOLUP_SECRETS_MASTER_KEY`
-/// to the output. Rotating the key requires decrypting with the old
-/// key and re-encrypting with the new — not automated in this store.
+/// to the output. `rotateScope` moves stored secrets to a new key.
 let generateMasterKey () : string =
     let bytes = RandomNumberGenerator.GetBytes 32
     Convert.ToBase64String bytes
@@ -152,50 +195,87 @@ let generateMasterKey () : string =
 
 /// Wraps an inner `ISecretStore` with AES-GCM at-rest encryption.
 ///
-/// - Get: reads from inner; if `masterKey` is set and the stored
-///   value is a well-formed envelope, decrypts and returns the
-///   plaintext. Non-envelope values (legacy plaintext, operator-
-///   written raw secrets) pass through unchanged — this lets
-///   deployments migrate gradually (the next Set on each key
-///   promotes it to encrypted form).
+/// - Get: an envelope is opened for the scope and key it was asked for
+///   under. One that does not open (altered, encrypted under another
+///   master key, copied from another scope or key, or read with no master
+///   key configured) raises `CryptographicException` naming the scope and
+///   key. It is never returned as the secret, and never reported as
+///   `None`, which callers that create a missing key would answer by
+///   writing over it.
+/// - Get of a value that is not an envelope: with no master key it is
+///   returned as it stands. With one it is refused the same way, unless
+///   the process environment supplies that value for that scope and key
+///   (`EnvironmentSecretStore`'s naming), or `allowLegacyPlaintext` is set.
 /// - Set: when `masterKey` is present, encrypts before writing; when
 ///   absent, writes plaintext and relies on the inner store's at-rest
 ///   guarantees. Log a startup warning in the latter case.
 /// - Delete: pure pass-through.
 ///
+/// `allowLegacyPlaintext` (default `false`) returns stored plaintext while a
+/// deployment that stored secrets before it had a master key re-writes them.
+/// Leave it off otherwise: with it on, whoever can write to the inner store
+/// can supply a secret without the master key. It never admits an envelope
+/// that does not open.
+///
+/// An envelope written by an earlier version is bound to no scope or key.
+/// It is still read, and the next Set, or `rotateScope`, binds it.
+///
 /// Thread-safety mirrors the inner store — this type holds no mutable
 /// state beyond the injected dependencies.
-type EncryptedSecretStore(inner: ISecretStore, masterKey: byte[] option) =
+type EncryptedSecretStore(inner: ISecretStore, masterKey: byte[] option, ?allowLegacyPlaintext: bool) =
+    let allowLegacyPlaintext = defaultArg allowLegacyPlaintext false
+
+    // `FileSecretStore` answers from the environment when its files do not.
+    // Nothing could have encrypted such a value, so it is not legacy plaintext.
+    let environment = EnvironmentSecretStore.EnvironmentSecretStore() :> ISecretStore
+
+    let refuse (scopeId: string) (key: string) (reason: string) =
+        raise (
+            CryptographicException
+                $"The secret '{key}' in scope '{scopeId}' is refused: {reason}. The stored value is unchanged; setting the secret again replaces it."
+        )
+
     interface ISecretStore with
         member _.GetSecret(scopeId, key) = async {
             let! stored = inner.GetSecret(scopeId, key)
 
             match stored, masterKey with
             | None, _ -> return None
-            | Some raw, None ->
-                // No master key configured: passthrough. Dev mode or
-                // a deployment that hasn't enabled encryption yet.
-                return Some raw
-            | Some raw, Some key ->
-                match tryDecryptWithKey key raw with
+            | Some raw, None when isEnvelope raw ->
+                return
+                    refuse
+                        scopeId
+                        key
+                        "it is stored encrypted and there is no master key to open it (TOOLUP_SECRETS_MASTER_KEY unset or malformed)"
+            | Some raw, None -> return Some raw
+            | Some raw, Some mk when isEnvelope raw ->
+                match tryOpen mk scopeId key raw with
                 | Ok plaintext -> return Some plaintext
-                | Error _ ->
-                    // Not an envelope (or unreadable one). Treat as
-                    // legacy plaintext — preserves migration path.
-                    // Genuinely corrupt envelopes (wrong key, tampered)
-                    // surface here too; operators notice because
-                    // "the key doesn't work" when used downstream.
+                | Error reason -> return refuse scopeId key $"its stored envelope does not open, because {reason}"
+            | Some raw, Some _ when allowLegacyPlaintext -> return Some raw
+            | Some raw, Some _ ->
+                let! supplied = environment.GetSecret(scopeId, key)
+
+                if supplied = Some raw then
                     return Some raw
+                else
+                    return
+                        refuse
+                            scopeId
+                            key
+                            "it is stored as plaintext although a master key is configured, and plaintext is read only by a store composed with allowLegacyPlaintext"
         }
 
         member _.SetSecret(scopeId, key, value) = async {
             match masterKey with
+            | None when isEnvelope value ->
+                return Error "a value that reads as an encrypted envelope cannot be stored without a master key"
             | None ->
                 // No master key — write plaintext. Acceptable for dev;
                 // production should set TOOLUP_SECRETS_MASTER_KEY.
                 return! inner.SetSecret(scopeId, key, value)
             | Some mk ->
-                let envelope = encryptWithKey mk value
+                let envelope = seal mk scopeId key value
                 return! inner.SetSecret(scopeId, key, envelope)
         }
 
@@ -244,10 +324,14 @@ type RotationOutcome =
     | Failed of key: string * reason: string
 
 /// Re-encrypt every known secret in a scope from `oldMasterKey` to
-/// `newMasterKey`. Takes the RAW inner store (not an
-/// `EncryptedSecretStore` wrapper) so the rotation sees envelope bytes
-/// directly — the wrapper's transparent-decrypt behaviour would
-/// defeat rotation by returning already-decrypted plaintext.
+/// `newMasterKey`, each bound to its scope and key. Takes the RAW inner
+/// store (not an `EncryptedSecretStore` wrapper) so the rotation sees
+/// envelope bytes directly — the wrapper would return the decrypted
+/// plaintext.
+///
+/// Passing one key as both re-binds the envelopes an earlier version
+/// wrote. A copy of such an envelope made before then, in a backup say,
+/// still opens under any scope and key until the key itself is replaced.
 ///
 /// Rotation proceeds key-by-key. Each secret's outcome is captured
 /// in the returned list; the function does not stop on first error.
@@ -286,14 +370,14 @@ let rotateScope
                 logger.Debug $"Rotation: scope={scopeId} key={key} unchanged (missing on re-read)"
                 outcomes.Add(Unchanged(key, "missing on re-read"))
             | Some stored ->
-                match tryDecryptWithKey oldMasterKey stored with
+                match tryOpen oldMasterKey scopeId key stored with
                 | Error reason ->
                     // Could be plaintext, wrong envelope, or already
                     // under the new key. Either way, don't touch it.
                     logger.Debug $"Rotation: scope={scopeId} key={key} unchanged ({reason})"
                     outcomes.Add(Unchanged(key, reason))
                 | Ok plaintext ->
-                    let envelope = encryptWithKey newMasterKey plaintext
+                    let envelope = seal newMasterKey scopeId key plaintext
                     let! result = inner.SetSecret(scopeId, key, envelope)
 
                     match result with

@@ -1449,7 +1449,7 @@ section eliminates structurally.
 > `src/ToolUp.Platform.Server/Server/Infra/EnvironmentSecretStore.fs` (the one
 > sanctioned environment-variable reader) ·
 > `src/ToolUp.Platform.Server/Server/Infra/EncryptedSecretStore.fs` (envelope
-> encryption plus master-key rotation) ·
+> encryption plus master-key rotation; what it refuses is EN-5b below) ·
 > `src/ToolUp.Platform.Server/Server/Infra/ResilientSecretStore.fs` ·
 > `src/ToolUp.Platform.Tests/Contracts/ISecretStoreContract.fs` ·
 > `src/Secrets/AwsSecretsManager/` · `src/Secrets/AzureKeyVault/` ·
@@ -1461,6 +1461,30 @@ section eliminates structurally.
 > `docs/operations/credential-rotation.md` (the per-call provider seam, the
 > change-detection cache shape, and the checklist for a new secret-bearing
 > companion)
+
+> **EN-5b — An encrypted secret that does not open is refused, and opens only
+> for the scope and key it was written for.**
+> *Enablement:* Opt-in (compose `EncryptedSecretStore` with a master key, as
+> `SecretStore.fromEnv` does by default once `TOOLUP_SECRETS_MASTER_KEY` is set).
+> Each secret is an AES-256-GCM envelope whose associated data is its scope and
+> key, each length-prefixed. One that was altered, was encrypted under another
+> master key, or was copied from another scope or key fails authentication, and
+> the read raises an error naming the scope and key. The stored text is never
+> returned in place of the secret, and the secret is never reported as absent, so
+> a component that creates a missing key does not overwrite a damaged one. An
+> envelope is also refused when no master key is configured. With a master key
+> configured, a secret stored as plaintext is refused too, except one the process
+> environment supplies, or where the deployment composes the store with
+> `allowLegacyPlaintext` for a migration.
+> *Limit (stated at 0.57.0):* envelopes written before 0.57.0 carry no associated
+> data. They are still read, and until the master key is replaced a copy of one
+> opens under any scope and key. `rotateScope` to a new key retires them.
+> **Evidence:**
+> `src/ToolUp.Platform.Server/Server/Infra/EncryptedSecretStore.fs` ·
+> `src/ToolUp.Platform.Tests/InProcess/EncryptedSecretStoreTests.fs` (every
+> single-bit alteration of both envelope versions, the copied envelope, the wrong
+> and the missing master key) ·
+> `docs/migrations/1505-encrypted-secret-store-fails-closed-and-binds-aad.md`
 
 > **EN-6 — A deployment that would persist OAuth refresh tokens to a plaintext
 > secret store refuses to start.**
@@ -2168,6 +2192,10 @@ Stated plainly so a reviewer does not have to discover them:
   configuration directly. The rule is stated normatively in
   `docs/platform/auth.md`, `docs/ai/extending.md`, `docs/rag/extending.md`, and
   `docs/platform/events.md`. ([EN-5](#4-encryption))
+- **A secret encrypted before 0.57.0 is not bound to its scope and key.** It is
+  still read, and someone who can write to the store can copy it to another scope
+  or key and have it accepted there, until the master key is replaced.
+  ([EN-5b](#4-encryption))
 - **The classification gate is a server-side redaction layer, not a data
   classifier.** It enforces a classification decision; deciding *which* fields
   are sensitive is the deployment's own field classifier to implement.

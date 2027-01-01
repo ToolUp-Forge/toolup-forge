@@ -36,6 +36,8 @@ type CloudSecretStoreResolver = {
 ///
 ///   - unset / `encrypted` (default) — `EncryptedSecretStore` over
 ///     `FileSecretStore`, master key from `TOOLUP_SECRETS_MASTER_KEY`.
+///     With a key set, a secret still stored as plaintext is refused on
+///     read; one supplied as an environment variable is not.
 ///     Cloud-KMS modes carry their own at-rest encryption so
 ///     are NOT wrapped — `EncryptedSecretStore` would add a redundant
 ///     envelope.

@@ -256,7 +256,7 @@ ToolUp.Platform.Config.EncryptedSecretStore.parseMasterKeyDetailed(System.String
 ToolUp.Platform.Config.EncryptedSecretStore.rotateScope(ToolUp.Platform.Secrets+ISecretStore, System.Byte[], System.Byte[], System.String, ToolUp.Platform.ILogger) : Microsoft.FSharp.Control.FSharpAsync`1[Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Config.EncryptedSecretStore+RotationOutcome]]
 ToolUp.Platform.Config.EncryptedSecretStore.summariseRotation(Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Platform.Config.EncryptedSecretStore+RotationOutcome]) : <>f__AnonymousType640971477`4[System.Int32, System.Int32, System.Int32, System.Int32]
 ToolUp.Platform.Config.EncryptedSecretStore+EncryptedSecretStore (class)
-ToolUp.Platform.Config.EncryptedSecretStore+EncryptedSecretStore..ctor(ToolUp.Platform.Secrets+ISecretStore, Microsoft.FSharp.Core.FSharpOption`1[System.Byte[]])
+ToolUp.Platform.Config.EncryptedSecretStore+EncryptedSecretStore..ctor(ToolUp.Platform.Secrets+ISecretStore, Microsoft.FSharp.Core.FSharpOption`1[System.Byte[]], Microsoft.FSharp.Core.FSharpOption`1[System.Boolean])
 ToolUp.Platform.Config.EncryptedSecretStore+EncryptedSecretStore.ProvidesEncryptionAtRest : System.Boolean { get }
 ToolUp.Platform.Config.EncryptedSecretStore+MasterKeyResolution (class)
 ToolUp.Platform.Config.EncryptedSecretStore+MasterKeyResolution.IsMalformed : System.Boolean { get }
