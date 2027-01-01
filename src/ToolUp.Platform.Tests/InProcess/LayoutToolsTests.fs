@@ -11,7 +11,9 @@ module ToolUp.Platform.Tests.InProcess.LayoutToolsTests
 // breakdowns section; the two acceptance edits proposed, previewed and saved
 // by a team owner; inline rows refused by name; a member's team save refused
 // and audited; a reset that needs the layer's grant; proposals never shared
-// between callers; and composition only with a fact store and a page store.
+// between callers; a block the model composed, admitted under a registered
+// language profile and refused by name outside it; and composition only with a
+// fact store and a page store.
 
 open System
 open System.Text
@@ -293,26 +295,22 @@ let private requestsOf (page: FoldedPage) : Map<string, PageRequest> =
         | Error e -> failtest e
     | None -> failtest "the page carries a sidecar"
 
-let private chartOf (tree: Node<unit>) (id: string) : ChartSpec<unit> =
-    let rec find (n: Node<unit>) =
-        if n.Id = id then
-            Some n
-        else
-            NodeChildren.children NodeChildren.Reach.kindHeld n |> List.tryPick find
+/// The node of `tree` named `id`.
+let rec private findNode (tree: Node<unit>) (id: string) : Node<unit> option =
+    if tree.Id = id then
+        Some tree
+    else
+        NodeChildren.children NodeChildren.Reach.kindHeld tree
+        |> List.tryPick (fun child -> findNode child id)
 
-    match find tree |> Option.map _.Kind with
+let private chartOf (tree: Node<unit>) (id: string) : ChartSpec<unit> =
+    match findNode tree id |> Option.map _.Kind with
     | Some(NodeKind.Chart spec) -> spec
     | other -> failtestf "expected chart '%s', got %A" id other
 
 /// The ids of a container's children.
 let private childrenOf (tree: Node<unit>) (id: string) : string list option =
-    let rec find (n: Node<unit>) =
-        if n.Id = id then
-            Some n
-        else
-            NodeChildren.children NodeChildren.Reach.kindHeld n |> List.tryPick find
-
-    find tree
+    findNode tree id
     |> Option.map (fun n -> NodeChildren.children NodeChildren.Reach.kindHeld n |> List.map _.Id)
 
 let private keyOf (spec: ChartSpec<unit>) =
@@ -850,15 +848,6 @@ let private tabsArgs (tabs: string) =
 let private bySiteAndByDay =
     tabsArgs """[{"label":"By site","blocks":["by-site"]},{"label":"By day","blocks":["by-day"]}]"""
 
-let private findNode (tree: Node<unit>) (id: string) : Node<unit> option =
-    let rec find (n: Node<unit>) =
-        if n.Id = id then
-            Some n
-        else
-            NodeChildren.children NodeChildren.Reach.kindHeld n |> List.tryPick find
-
-    find tree
-
 let private parentOf (tree: Node<unit>) (id: string) : string option =
     let rec find (n: Node<unit>) =
         let children = NodeChildren.children NodeChildren.Reach.kindHeld n
@@ -1210,6 +1199,374 @@ let private tabTests =
         }
     ]
 
+// ── A composed block under a language profile ──────────────────────────
+
+let private profileOf (profile: LanguageProfile) : RegisteredLanguageProfile =
+    match LanguageProfile.register RenderTools.languageSchema profile with
+    | Ok registered -> registered
+    | Error refusals -> failtestf "the profile registers: %A" refusals
+
+/// A summary card's kinds, and the four that draw from a request.
+let private cardProfile =
+    LanguageProfile.named "cards"
+    |> LanguageProfile.withKind "Box" [ "children"; "heading"; "layout"; "role" ]
+    |> LanguageProfile.withKind "Heading" [ "level"; "text" ]
+    |> LanguageProfile.withKind "Markdown" [ "text" ]
+    |> LanguageProfile.withKind "Chart" [ "kind"; "source"; "xField"; "yFields" ]
+    |> LanguageProfile.withKind "DataGrid" [ "columns"; "rowKeyField"; "source" ]
+    |> LanguageProfile.withKind "Metric" [ "comparisons"; "label"; "trend"; "value" ]
+    |> LanguageProfile.withKind "Sparkline" [ "source" ]
+    |> profileOf
+
+let private composeUnder (profile: RegisteredLanguageProfile option) (r: Rig) (members: string) =
+    LayoutTools.answerUnder profile LayoutTool.AddBlock (callerOf r "owner") (pageArgs members)
+    |> run
+
+/// The arguments composing `node`, and where to place it.
+let private composed (placement: string) (node: string) =
+    sprintf """ "composed":%s%s """ node placement
+
+let private cardOf (children: string list) =
+    sprintf
+        """{"id":"summary","kind":{"$type":"Box","children":[%s],"heading":"Summary","layout":{"$type":"Auto"},"role":"Group"}}"""
+        (String.concat "," children)
+
+let private note =
+    """{"id":"summary-note","kind":{"$type":"Markdown","text":"Revenue by site, beside the trend."}}"""
+
+let private chartNode (source: string) =
+    sprintf
+        """{"id":"summary-chart","kind":{"$type":"Chart","kind":"Bar","source":%s,"xField":"subject","yFields":["revenue"]}}"""
+        source
+
+let private drawing (key: string) =
+    sprintf """{"$type":"Query","name":"%s"}""" key
+
+let private metricNode (extra: string) (value: string) =
+    sprintf """{"id":"summary-figure","kind":{"$type":"Metric","label":"Revenue","value":%s%s}}""" value extra
+
+let private sparklineNode (source: string) =
+    sprintf """{"id":"summary-line","kind":{"$type":"Sparkline","source":%s}}""" source
+
+let private expectRefused (cause: string) (named: string list) (answer: ToolHelpers.ToolAnswer) =
+    Expect.stringContains answer.Text (sprintf "layout_add_block refused (%s)" cause) answer.Text
+
+    for name in named do
+        Expect.stringContains answer.Text name answer.Text
+
+    Expect.isEmpty answer.Parts "nothing is previewed"
+
+let private saveAnswer (r: Rig) (answer: ToolHelpers.ToolAnswer) =
+    let saved = save r "owner" (proposalOf answer) "team"
+    Expect.stringContains saved.Text "Saved proposal" saved.Text
+
+let private previewOf (answer: ToolHelpers.ToolAnswer) : Node<unit> =
+    match answer.Parts with
+    | [ BlockPart(node, _) ] ->
+        match JsonDecode.decodeNode node with
+        | Ok tree -> WireTree.reify tree |> Fuaran.UI.NodeMap.mapMsg (fun _ -> ())
+        | Error e -> failtestf "the preview does not decode: %A" e
+    | other -> failtestf "expected one proposed block, got %A (%s)" other answer.Text
+
+let private nodeOf (tree: Node<unit>) (id: string) : Node<unit> =
+    match findNode tree id with
+    | Some n -> n
+    | None -> failtestf "the page holds '%s'" id
+
+/// A rig whose page also draws one site's revenue: on the last day (one
+/// figure), and over the three days (one series).
+let private withFigures () : Rig * string * string =
+    let r = seeded ()
+
+    let add (kind: string) (key: string) (period: string) =
+        call
+            r
+            "owner"
+            LayoutTool.AddBlock
+            (pageArgs (
+                sprintf
+                    """ "request":{"kind":"presentation","payload":{"kind":"%s","tableId":"daily-trade","metrics":["revenue"],"subjectPrefix":["north","s1"],"period":%s}},"key":"%s" """
+                    kind
+                    period
+                    key
+            ))
+        |> saveAnswer r
+
+        keyOf (chartOf (folded r "owner").Tree (key + "-chart"))
+
+    let figure = add "breakdown" "one" """{"day":"2026-10-03"}"""
+    let series = add "trend" "line" """{"day":"2026-10-03","rangeDays":3}"""
+    r, figure, series
+
+let private figuresIn (tree: Node<unit>) (id: string) =
+    match (nodeOf tree id).Kind with
+    | NodeKind.Metric spec -> [
+        spec.Value
+        yield! Option.toList spec.Trend
+        yield! spec.Comparisons |> List.map _.Value
+      ]
+    | other -> failtestf "expected a metric, got %A" other
+
+let private composedTests =
+    testList "a composed block" [
+        test "a composed card beside a chart is admitted under the profile, previewed and saved as composed" {
+            let r = seeded ()
+            let before = folded r "owner"
+
+            let answer =
+                cardOf [ note; chartNode (drawing "revenue-by-site") ]
+                |> composed ""","after":"revenue" """
+                |> composeUnder (Some cardProfile) r
+
+            expectProposed answer
+            Expect.stringContains answer.Text "the composed block 'summary' into 'root'" "the summary says where"
+            Expect.stringContains answer.Text "drawing 'revenue-by-site'" "and what it draws"
+            Expect.equal (folded r "owner").ContentHash before.ContentHash "a proposal writes nothing"
+
+            saveAnswer r answer
+
+            let after = folded r "owner"
+
+            Expect.equal
+                (childrenOf after.Tree "root")
+                (Some [ "title"; "revenue"; "summary"; "breakdowns" ])
+                "placed beside the chart"
+
+            Expect.equal (childrenOf after.Tree "summary") (Some [ "summary-note"; "summary-chart" ]) "as composed"
+            Expect.equal (chartOf after.Tree "summary-chart" |> keyOf) "revenue-by-site" "its chart names the request"
+            Expect.equal (requestsOf after) (requestsOf before) "the page's requests are the ones it held"
+        }
+
+        test "a kind, field, row or request outside the grammar is refused, each by name" {
+            let r = seeded ()
+            let refused = composed "" >> composeUnder (Some cardProfile) r
+
+            refused (cardOf [ """{"id":"tag","kind":{"$type":"Badge","label":"New"}}""" ])
+            |> expectRefused "grammar" [ "'cards'"; "node 'tag' is a 'Badge'" ]
+
+            refused (
+                cardOf [
+                    """{"id":"head","kind":{"$type":"Heading","level":3,"text":"T","variant":"Display"}}"""
+                ]
+            )
+            |> expectRefused "grammar" [ "node 'head' (Heading) writes field 'variant'" ]
+
+            refused (cardOf [ chartNode """{"$type":"Static","value":[{"subject":"s1","revenue":1}]}""" ])
+            |> expectRefused "inline-rows" [ "node 'summary-chart' (Chart) writes 'source' inline" ]
+
+            refused (chartNode """[{"subject":"s1","revenue":1}]""")
+            |> expectRefused "inline-rows" [ "'summary-chart'" ]
+
+            refused (cardOf [ sparklineNode """{"$type":"Static","value":[1,2]}""" ])
+            |> expectRefused "inline-rows" [ "node 'summary-line' (Sparkline)" ]
+
+            refused (cardOf [ chartNode (drawing "made-up") ])
+            |> expectRefused "unknown-request" [ "'made-up'"; "revenue-30d, revenue-by-site" ]
+
+            refused (
+                cardOf [
+                    chartNode (drawing "made-up")
+                    """{"id":"tag","kind":{"$type":"Badge","label":"New"}}"""
+                ]
+            )
+            |> expectRefused "grammar" [ "'made-up'"; "'Badge'" ]
+
+            refused "\"a card\"" |> expectRefused "arguments" [ "not a node" ]
+        }
+
+        test "every figure of a composed metric names a request, its trend and comparisons too" {
+            let r = seeded ()
+            let refused = composed "" >> composeUnder (Some cardProfile) r
+            let value = drawing "revenue-by-site"
+
+            refused (metricNode "" "1200")
+            |> expectRefused "inline-rows" [ "writes 'value' inline" ]
+
+            refused (metricNode ""","trend":0.12""" value)
+            |> expectRefused "inline-rows" [ "writes 'trend' inline" ]
+
+            refused (metricNode ""","comparisons":[{"label":"Plan","value":900}]""" value)
+            |> expectRefused "inline-rows" [ "writes 'comparisons' inline" ]
+
+            refused (metricNode (sprintf ""","trend":%s""" (drawing "made-up")) value)
+            |> expectRefused "unknown-request" [ "'made-up'" ]
+        }
+
+        test "a member written twice cannot carry a row past the grammar" {
+            let r = seeded ()
+            let rows = """{"$type":"Static","value":[{"subject":"s1","revenue":1}]}"""
+
+            for node in
+                [
+                    sprintf
+                        """{"id":"c","kind":{"$type":"Chart","kind":"Bar","source":%s,"source":%s,"xField":"subject","yFields":["revenue"]}}"""
+                        (drawing "revenue-by-site")
+                        rows
+                    sprintf
+                        """{"id":"c","kind":{"$type":"Markdown","text":"x"},"kind":{"$type":"Chart","kind":"Bar","source":%s,"xField":"subject","yFields":["revenue"]}}"""
+                        rows
+                ] do
+                composed "" node
+                |> composeUnder (Some cardProfile) r
+                |> expectRefused "grammar" [ "repeated member name" ]
+        }
+
+        test "a composed block meets the page's own checks: an id already there, a column its request lacks" {
+            let r = seeded ()
+            let refused = composed "" >> composeUnder (Some cardProfile) r
+
+            refused (cardOf [ note.Replace("summary-note", "by-site") ])
+            |> expectRefused "ops-do-not-apply" [ "by-site" ]
+
+            refused (
+                cardOf [
+                    (chartNode (drawing "revenue-by-site")).Replace("[\"revenue\"]", "[\"margin\"]")
+                ]
+            )
+            |> expectRefused "binding" [ "margin" ]
+
+            note
+            |> composed ""","into":"nowhere" """
+            |> composeUnder (Some cardProfile) r
+            |> expectRefused "unknown-node" [ "'nowhere'" ]
+        }
+
+        test "a composed block goes without the arguments of a block drawn from a request" {
+            let r = seeded ()
+
+            for name, value in
+                [
+                    "title", "\"Summary\""
+                    "key", "\"summary\""
+                    "block", "\"chart\""
+                    "request", """{"kind":"presentation","payload":{}}"""
+                ] do
+                note
+                |> composed (sprintf ""","%s":%s""" name value)
+                |> composeUnder (Some cardProfile) r
+                |> expectRefused "arguments" [ sprintf "'%s'" name ]
+
+            composeUnder (Some cardProfile) r """ "composed":null """
+            |> expectRefused "arguments" [ "'request' is required" ]
+        }
+
+        test "with no profile a composed block is refused as an argument the tool does not take, or for its rows" {
+            let r = seeded ()
+            let refused = composed "" >> pageArgs >> call r "owner" LayoutTool.AddBlock
+
+            refused (cardOf [ note; chartNode (drawing "revenue-by-site") ])
+            |> expectRefused "arguments" [
+                "'composed' is not an argument of layout_add_block (its arguments: after, before, block, delivery, into, key, module, page, request, title)"
+            ]
+
+            refused (chartNode (drawing "revenue-by-site"))
+            |> expectRefused "inline-rows" [ "the argument 'composed.kind.source'" ]
+        }
+
+        test "under a profile a block drawn from a request is judged as before, and rows beside it are refused" {
+            let r = seeded ()
+
+            // The profile admits no Box, and the card the tool builds is one.
+            let charts =
+                LanguageProfile.named "text"
+                |> LanguageProfile.withKind "Markdown" [ "text" ]
+                |> profileOf
+
+            let request =
+                """ "request":{"kind":"presentation","payload":{"kind":"breakdown","tableId":"daily-trade","metrics":["revenue"],"period":{"day":"2026-10-01"}}} """
+
+            composeUnder (Some charts) r request |> expectProposed
+
+            composeUnder (Some charts) r (request + ""","rows":[{"subject":"s1"}] """)
+            |> expectRefused "inline-rows" [ "'rows'" ]
+        }
+
+        test "a composed metric and sparkline are drawn in the preview, and follow their request when it changes" {
+            let r, figure, series = withFigures ()
+
+            let answer =
+                cardOf [
+                    metricNode
+                        (sprintf
+                            ""","trend":%s,"comparisons":[{"label":"Same","value":%s}]"""
+                            (drawing figure)
+                            (drawing figure))
+                        (drawing figure)
+                    sparklineNode (drawing series)
+                ]
+                |> composed ""
+                |> composeUnder (Some cardProfile) r
+
+            expectProposed answer
+
+            let shown (tree: Node<unit>) =
+                figuresIn tree "summary-figure"
+                |> List.map (function
+                    | Binding.Static(Some v) -> v
+                    | other -> failtestf "expected the figure drawn, got %A" other)
+
+            let on day = float (revenueOn day "s1")
+            Expect.equal (shown (previewOf answer)) [ on 2; on 2; on 2 ] "the last day's figure"
+
+            match (nodeOf (previewOf answer) "summary-line").Kind with
+            | NodeKind.Sparkline { Source = Binding.Static(Some points) } ->
+                Expect.equal points [ on 0; on 1; on 2 ] "the three days, in order"
+            | other -> failtestf "expected the sparkline drawn, got %A" other
+
+            saveAnswer r answer
+
+            let changed =
+                call
+                    r
+                    "owner"
+                    LayoutTool.SetRequest
+                    (pageArgs (sprintf """ "key":"%s","period":{"day":"2026-10-01"} """ figure))
+
+            expectProposed changed
+            Expect.equal (shown (previewOf changed)) [ on 0; on 0; on 0 ] "the first day's figure"
+            saveAnswer r changed
+
+            let after = folded r "owner"
+            let moved = chartOf after.Tree "one-chart" |> keyOf
+            Expect.notEqual moved figure "the request is held under a new key"
+
+            for binding in figuresIn after.Tree "summary-figure" do
+                match binding with
+                | Binding.Query(key, _, _) -> Expect.equal key moved "every figure follows it"
+                | other -> failtestf "expected a request binding, got %A" other
+
+            Expect.isTrue ((requestsOf after).ContainsKey series) "the sparkline's request is still held"
+        }
+
+        test "a request only a metric's trend names stays with the page" {
+            let r, figure, series = withFigures ()
+
+            cardOf [ metricNode (sprintf ""","trend":%s""" (drawing figure)) (drawing series) ]
+            |> composed ""
+            |> composeUnder (Some cardProfile) r
+            |> saveAnswer r
+
+            call r "owner" LayoutTool.RemoveBlock (pageArgs """ "block":"one" """)
+            |> saveAnswer r
+
+            Expect.isTrue ((requestsOf (folded r "owner")).ContainsKey figure) "the trend's request is held"
+        }
+
+        test "a metric whose request holds several figures previews a note, not a figure" {
+            let r = seeded ()
+
+            let answer =
+                cardOf [ metricNode "" (drawing "revenue-by-site") ]
+                |> composed ""
+                |> composeUnder (Some cardProfile) r
+
+            match (nodeOf (previewOf answer) "summary-figure").Kind with
+            | NodeKind.Callout { Body = TextSource.Literal why } ->
+                Expect.stringContains why "'revenue-by-site' does not resolve to one figure" "the note says why"
+            | other -> failtestf "expected a note, got %A" other
+        }
+    ]
+
 // ── Composition ────────────────────────────────────────────────────────
 
 let private aiApp = AIToolSchemaTests.LayoutCensus.aiApp
@@ -1246,6 +1603,105 @@ let private compositionTests =
                     (sprintf "%A, page store %b" factStore pageStore)
         }
 
+        test "withLayoutLanguageProfile gives layout_add_block the composed block, in any order with the offsets" {
+            let definitions = AIToolSchemaTests.LayoutCensus.providerDefinitions
+            let bare = aiApp FeatureMode.Enabled true |> PresentationCompose.withLayoutTools
+            let offering = PresentationCompose.withComparisonOffsets [ 7 ]
+            let composing = PresentationCompose.withLayoutLanguageProfile cardProfile
+
+            let changed (before: string list) (after: string list) =
+                Expect.equal (List.length after) (List.length before) "no tool is added"
+
+                List.zip before after
+                |> List.filter (fun (a, b) -> a <> b)
+                |> List.map (fun (_, b) -> b)
+
+            match changed (definitions bare) (definitions (composing bare)) with
+            | [ addBlock ] ->
+                Expect.stringStarts addBlock "layout_add_block\n" "the one tool that moves"
+                Expect.stringContains addBlock "\"composed\":" "it takes the block"
+                Expect.stringContains addBlock "'cards'" "naming the profile"
+
+                Expect.stringContains
+                    addBlock
+                    "Box, Chart, DataGrid, Heading, Markdown, Metric, Sparkline"
+                    "and the kinds it admits"
+
+                Expect.stringContains addBlock "\"required\":[\"module\",\"page\"]" "a request is no longer required"
+            | other -> failtestf "expected one changed definition, got %A" other
+
+            let both = definitions (bare |> composing |> offering)
+            Expect.equal both (definitions (bare |> offering |> composing)) "either order offers both"
+            Expect.exists both (fun d -> d.Contains "\"composed\":" && d.Contains "daysBefore:7") "the two together"
+
+            Expect.equal (definitions (bare |> composing |> composing)) (definitions (composing bare)) "idempotent"
+
+            Expect.equal
+                (definitions (aiApp FeatureMode.Enabled true |> composing))
+                (definitions (composing bare))
+                "the layout tools are composed when they were not"
+
+            for factStore, pageStore in [ FeatureMode.Disabled, true; FeatureMode.Enabled, false ] do
+                let before = aiApp factStore pageStore
+                let after = composing before
+
+                Expect.isTrue
+                    (obj.ReferenceEquals(fst before, fst after)
+                     && obj.ReferenceEquals(snd before, snd after))
+                    (sprintf "%A, page store %b: unchanged" factStore pageStore)
+        }
+
+        test "the composed executor holds the profile, offsets offered after it included" {
+            let r = seeded ()
+            let services = ServiceCollection()
+            services.AddSingleton<IFactStore>(r.Deps.Store) |> ignore
+
+            services.AddSingleton<VectorKnowledgeTypes.IFactDisclosureGate>(r.Deps.Gate :?> FactDisclosureGate)
+            |> ignore
+
+            services.AddSingleton<IHeldFactDisclosureGate>(r.Deps.Gate) |> ignore
+            services.AddSingleton<IFactTableRegistry>(r.Deps.Tables) |> ignore
+            services.AddSingleton<IFactTableWriter>(r.Deps.Writer.Value) |> ignore
+            services.AddSingleton<IMetricRegistry>(registry) |> ignore
+
+            services.AddSingleton<LayoutToolsRuntime>(
+                {
+                    Store = r.Store
+                    Resolvers = {
+                        ForRequest = fun _ -> async.Return(Ok (callerOf r "owner").Resolver)
+                    }
+                    Proposals = r.Proposals
+                }
+            )
+            |> ignore
+
+            use provider = services.BuildServiceProvider()
+
+            let answered (composition: ServerApp * AIOptions -> ServerApp * AIOptions) =
+                let _, ai =
+                    aiApp FeatureMode.Enabled true
+                    |> PresentationCompose.withLayoutTools
+                    |> composition
+
+                let _, execute =
+                    ai.AIAnsweringTools
+                    |> List.find (fun (d, _) -> d.Name = LayoutTools.name LayoutTool.AddBlock)
+
+                let ctx = Microsoft.AspNetCore.Http.DefaultHttpContext(RequestServices = provider)
+                ScopeResolution.carry ctx teamScope
+                AccessContext.stamp ctx.Items (memberOf "owner")
+
+                execute ctx (pageArgs (composed "" (cardOf [ note; chartNode (drawing "revenue-by-site") ])))
+                |> run
+
+            answered id |> expectRefused "arguments" [ "'composed' is not an argument" ]
+
+            PresentationCompose.withLayoutLanguageProfile cardProfile
+            >> PresentationCompose.withComparisonOffsets [ 7 ]
+            |> answered
+            |> expectProposed
+        }
+
         test "the runtime is registered in a factory over the page store and the resolvers" {
             let app =
                 let app, ai = aiApp FeatureMode.Enabled true |> PresentationCompose.withLayoutTools
@@ -1273,5 +1729,6 @@ let tests =
         gateTests
         editTests
         tabTests
+        composedTests
         compositionTests
     ]

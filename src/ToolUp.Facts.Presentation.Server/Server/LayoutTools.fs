@@ -52,13 +52,18 @@ open ToolUp.Facts.Presentation
 //
 //   1. the ops apply to the folded page (`Apply.apply`);
 //   2. the pre-emit validator (`PreEmitValidate.validateForTransport`, the
-//      stored page is wire JSON) finds no Error the edit introduced. No
-//      language profile is registered yet, so the base rules are the grammar;
+//      stored page is wire JSON) finds no Error the edit introduced. A block
+//      the model composed is held first, and alone, to the language profile
+//      the deployment gave the layout tools
+//      (`RenderTools.validateComposedBlock`); with none there is no argument
+//      to carry one. The profile never judges a block a tool built, nor what
+//      the page already holds;
 //   3. every chart the edit touched types against its request's resolved
 //      schema (`QueryBinding.check`), resolved under the caller's gate
 //      through the page request resolver;
 //   4. no chart or grid on the page draws inline rows: each names, by a
-//      `Binding.Query`, a request the page holds;
+//      `Binding.Query`, a request the page holds. In a composed block, each
+//      metric and sparkline does too;
 //   5. the page's read-set — derived from its requests — names only tables,
 //      metrics and subject levels the composition declares.
 //
@@ -767,16 +772,55 @@ module internal LayoutTree =
             )
         | _ -> None
 
+    /// The figures a metric or sparkline shows, each as its kind's name, its
+    /// wire slot and the request key it names, `None` when it shows anything
+    /// else. A chart's and a grid's rows are `dataSource`'s.
+    let figures (n: Node<unit>) : (string * string * string option) list =
+        match n.Kind with
+        | NodeKind.Metric spec -> [
+            "Metric", "value", queryKey spec.Value
+            for trend in Option.toList spec.Trend do
+                "Metric", "trend", queryKey trend
+            for comparison in spec.Comparisons do
+                "Metric", "comparisons", queryKey comparison.Value
+          ]
+        | NodeKind.Sparkline spec -> [ "Sparkline", "source", queryKey spec.Source ]
+        | _ -> []
+
+    /// The request keys `figures` names.
+    let figureKeys (n: Node<unit>) : string list =
+        figures n |> List.choose (fun (_, _, key) -> key) |> List.distinct
+
+    /// A metric's or sparkline's kind with each of its figures' bindings
+    /// mapped; any other kind unchanged.
+    let withFigures
+        (number: Binding<float> -> Binding<float>)
+        (series: Binding<float list> -> Binding<float list>)
+        (kind: NodeKind<unit>)
+        : NodeKind<unit> =
+        match kind with
+        | NodeKind.Metric spec ->
+            NodeKind.Metric {
+                spec with
+                    Value = number spec.Value
+                    Trend = spec.Trend |> Option.map number
+                    Comparisons = spec.Comparisons |> List.map (fun c -> { c with Value = number c.Value })
+            }
+        | NodeKind.Sparkline spec ->
+            NodeKind.Sparkline {
+                spec with
+                    Source = series spec.Source
+            }
+        | other -> other
+
     /// Every request key the tree's data-bearing nodes name.
     let referenced (tree: Node<unit>) : string list =
         all tree
-        |> List.choose (fun n ->
+        |> List.collect (fun n ->
             match n.Kind with
-            | NodeKind.Chart spec -> queryKey spec.Source
-            | NodeKind.DataGrid spec -> queryKey spec.Source
-            | NodeKind.Metric spec -> queryKey spec.Value
-            | NodeKind.Sparkline spec -> queryKey spec.Source
-            | _ -> None)
+            | NodeKind.Chart spec -> Option.toList (queryKey spec.Source)
+            | NodeKind.DataGrid spec -> Option.toList (queryKey spec.Source)
+            | _ -> figureKeys n)
         |> List.distinct
 
     let slug (text: string) : string =
@@ -1105,10 +1149,57 @@ module LayoutTools =
     /// offsets: `definitionOffering []`.
     let definition (tool: LayoutTool) : AIToolDefinition = definitionOffering [] tool
 
+    /// The argument of `layout_add_block` carrying a block the model composed.
+    /// Offered, and read, only under a language profile.
+    [<Literal>]
+    let private ComposedArgument = "composed"
+
+    let private composedParameter (profile: RegisteredLanguageProfile) : ToolParameterSchema =
+        ToolSchema.parameter
+            ComposedArgument
+            (sprintf
+                "Instead of 'request': one Fuaran-UI node you compose under the language profile '%s', {\"id\":\"<id new to the page>\",\"kind\":{\"$type\":\"<Kind>\",...}}, of these kinds only: %s. A Chart, DataGrid, Metric or Sparkline in it draws {\"$type\":\"Query\",\"name\":\"<key>\"}, naming a presentation request the page holds by its full key; never rows or a figure."
+                profile.Profile.Name
+                (profile.Profile.Kinds |> Map.toList |> List.map fst |> String.concat ", "))
+            false
+            (ToolSchema.objectOf [])
+
+    /// `layout_add_block`'s declaration taking the composed block `composed`
+    /// describes in place of a request. Applied again, the later one stands.
+    let private takingComposed (composed: ToolParameterSchema) (definition: AIToolDefinition) : AIToolDefinition = {
+        definition with
+            Description =
+                "Add a block to a stored page, placed into a section or before or after a node: a chart or table drawing a request (never rows), or a block you compose."
+                + proposes
+            Parameters =
+                definition.Parameters
+                |> List.collect (fun p ->
+                    if p.Name = ComposedArgument then
+                        []
+                    elif p.Name = "request" then
+                        [ { p with Required = false }; composed ]
+                    else
+                        [ p ])
+    }
+
+    /// A composed tool's declaration offering `offsets` instead of the ones it
+    /// offered, keeping the composed block it takes.
+    let internal reoffering (offsets: int list) (tool: LayoutTool) (composed: AIToolDefinition) : AIToolDefinition =
+        let offered = definitionOffering offsets tool
+
+        match composed.Parameters |> List.tryFind (fun p -> p.Name = ComposedArgument) with
+        | Some parameter -> takingComposed parameter offered
+        | None -> offered
+
     // ── Arguments ─────────────────────────────────────────────────
 
-    let private allowed (tool: LayoutTool) : Set<string> =
-        parameters [] tool |> List.map _.Name |> Set.ofList
+    let private allowed (composing: bool) (tool: LayoutTool) : Set<string> =
+        let own = parameters [] tool |> List.map _.Name |> Set.ofList
+
+        if composing && tool = LayoutTool.AddBlock then
+            own.Add ComposedArgument
+        else
+            own
 
     /// Members that would carry rows into a page. Refused by name wherever
     /// they appear in the arguments, before anything else is read.
@@ -1176,19 +1267,27 @@ module LayoutTools =
             Error(LayoutRefusal.Arguments(sprintf "'layer' is '%s'; it is one of platform, team, individual" other))
 
     /// The arguments as an object, refusing rows, unknown members and
-    /// malformed JSON by name.
-    let private argsOf (tool: LayoutTool) (argsJson: string) : Result<Args, LayoutRefusal> =
+    /// malformed JSON by name. When `composing`, `layout_add_block` takes a
+    /// composed block, whose own grammar judges its rows: a request binding
+    /// sits under `source`.
+    let private argsOf (composing: bool) (tool: LayoutTool) (argsJson: string) : Result<Args, LayoutRefusal> =
+        let allowed = allowed composing tool
+
         match
             (if String.IsNullOrWhiteSpace argsJson then
                  None
              else
                  JsonHost.parse argsJson)
         with
-        | Some(JsonValue.Object members as v) ->
-            match carriesRows "" v with
+        | Some(JsonValue.Object members) ->
+            let judged =
+                members
+                |> Array.filter (fun (k, _) -> not (k = ComposedArgument && allowed.Contains k))
+
+            match carriesRows "" (JsonValue.Object judged) with
             | Some path -> Error(LayoutRefusal.InlineRows(sprintf "the argument '%s'" path))
             | None ->
-                match members |> Array.tryFind (fun (k, _) -> not ((allowed tool).Contains k)) with
+                match members |> Array.tryFind (fun (k, _) -> not (allowed.Contains k)) with
                 | Some(k, _) ->
                     Error(
                         LayoutRefusal.Arguments(
@@ -1196,7 +1295,7 @@ module LayoutTools =
                                 "'%s' is not an argument of %s (its arguments: %s)"
                                 k
                                 (name tool)
-                                (allowed tool |> Set.toList |> String.concat ", ")
+                                (allowed |> Set.toList |> String.concat ", ")
                         )
                     )
                 | None -> Ok(List.ofArray members)
@@ -1719,7 +1818,8 @@ module LayoutTools =
                 ])
 
     /// Rebind every node drawing `oldKey` to `newKey`, re-reading the chart
-    /// fields and grid columns from the new request's resolution.
+    /// fields and grid columns from the new request's resolution. A metric or
+    /// sparkline names no column, so it needs none.
     let private rebind
         (session: Session)
         (tree: Node<unit>)
@@ -1735,8 +1835,21 @@ module LayoutTools =
                     | Some(_, Some key) -> key = oldKey
                     | _ -> false)
 
+            let renamed (binding: Binding<'T>) : Binding<'T> =
+                match binding with
+                | Binding.Query(key, accessor, dependsOn) when key = oldKey ->
+                    Binding.Query(newKey, accessor, dependsOn)
+                | other -> other
+
+            // A metric's comparisons are not addressable by a granular op, and
+            // neither kind holds children, so the whole kind is the edit.
+            let figures =
+                LayoutTree.all tree
+                |> List.filter (fun n -> LayoutTree.figureKeys n |> List.contains oldKey)
+                |> List.map (fun n -> TreeOp.EditNode(NodeId n.Id, LayoutTree.withFigures renamed renamed n.Kind))
+
             if List.isEmpty bound then
-                return Ok []
+                return Ok figures
             else
                 match! resolve session newKey request with
                 | Error e -> return Error e
@@ -1789,7 +1902,7 @@ module LayoutTools =
                             | Ok _ -> None)
                     with
                     | Some e -> return Error e
-                    | None -> return Ok(results |> List.collect (Result.defaultValue []))
+                    | None -> return Ok((results |> List.collect (Result.defaultValue [])) @ figures)
         }
 
     /// Replace `key`'s request by `request` under a freshly minted key and
@@ -2444,6 +2557,33 @@ module LayoutTools =
             Columns = columns |> List.map snd
         }
 
+    /// The figures a resolved request holds, in row order: the present cells
+    /// of its one numeric column, `None` when it has none or several.
+    let private figuresOf (table: Table) : float list option =
+        let numeric =
+            List.zip table.Schema table.Columns
+            |> List.filter (fun (field, _) -> QueryBinding.compatible field.Type QueryBinding.BindingSinkClass.Numeric)
+
+        match numeric with
+        | [ _, column ] ->
+            Column.toCells column
+            |> List.choose (function
+                | Cell.Int i -> Some(float i)
+                | Cell.Float f -> Some f
+                | Cell.Decimal text ->
+                    match
+                        Double.TryParse(
+                            text,
+                            Globalization.NumberStyles.Float,
+                            Globalization.CultureInfo.InvariantCulture
+                        )
+                    with
+                    | true, f -> Some f
+                    | false, _ -> None
+                | _ -> None)
+            |> Some
+        | _ -> None
+
     /// The page as the reader would see it: each request resolved under the
     /// caller's gate and drawn into its node, a request that resolves to
     /// nothing shown as a note naming why. Built with the same apply engine,
@@ -2454,6 +2594,45 @@ module LayoutTools =
         (requests: Map<string, PageRequest>)
         : Async<Node<unit> * PageResolution list> =
         async {
+            let notShown (n: Node<unit>) (why: string) = [
+                TreeOp.EditNode(
+                    NodeId n.Id,
+                    NodeKind.Callout {
+                        Defaults.callout with
+                            Heading = Some(TextSource.Literal "Not shown")
+                            Body = TextSource.Literal why
+                    }
+                )
+                TreeOp.PatchStyle(
+                    NodeId n.Id,
+                    {
+                        StyleDelta.empty with
+                            Tone = Some ToneVariant.Warning
+                    }
+                )
+            ]
+
+            /// The figures each of a metric's or sparkline's requests holds, or
+            /// why it cannot be drawn: a metric shows one figure of each.
+            let rec figuresFor (n: Node<unit>) (keys: string list) (found: Map<string, float list>) read = async {
+                match keys with
+                | [] -> return Ok(found, read)
+                | key :: rest ->
+                    match! resolve session key requests.[key] with
+                    | Error refusal -> return Error(LayoutRefusal.describe refusal)
+                    | Ok(resolution, table) ->
+                        match figuresOf table with
+                        | Some([ _ ] as one) -> return! figuresFor n rest (found.Add(key, one)) (read @ [ resolution ])
+                        | Some(_ :: _ as series) when n.Kind.IsSparkline ->
+                            return! figuresFor n rest (found.Add(key, series)) (read @ [ resolution ])
+                        | _ when n.Kind.IsSparkline ->
+                            return Error(sprintf "request '%s' does not resolve to one series" key)
+                        | _ -> return Error(sprintf "request '%s' does not resolve to one figure" key)
+            }
+
+            let applied (ops: TreeOp<unit> list) (tree: Node<unit>) =
+                ops |> List.fold (fun t op -> Apply.apply op t |> Result.defaultValue t) tree
+
             let rec draw (pending: Node<unit> list) (tree: Node<unit>) (read: PageResolution list) = async {
                 match pending with
                 | [] -> return tree, read
@@ -2473,31 +2652,23 @@ module LayoutTools =
                                     )
                                 ],
                                 read @ [ resolution ]
-                            | Error refusal ->
-                                [
-                                    TreeOp.EditNode(
-                                        NodeId n.Id,
-                                        NodeKind.Callout {
-                                            Defaults.callout with
-                                                Heading = Some(TextSource.Literal "Not shown")
-                                                Body = TextSource.Literal(LayoutRefusal.describe refusal)
-                                        }
-                                    )
-                                    TreeOp.PatchStyle(
-                                        NodeId n.Id,
-                                        {
-                                            StyleDelta.empty with
-                                                Tone = Some ToneVariant.Warning
-                                        }
-                                    )
-                                ],
-                                read
+                            | Error refusal -> notShown n (LayoutRefusal.describe refusal), read
 
-                        let drawn =
-                            ops |> List.fold (fun t op -> Apply.apply op t |> Result.defaultValue t) tree
+                        return! draw rest (applied ops tree) read
+                    | _ ->
+                        match LayoutTree.figureKeys n |> List.filter requests.ContainsKey with
+                        | [] -> return! draw rest tree read
+                        | keys ->
+                            match! figuresFor n keys Map.empty [] with
+                            | Error why -> return! draw rest (applied (notShown n why) tree) read
+                            | Ok(found, more) ->
+                                let drawn (pick: float list -> 'T) (binding: Binding<'T>) : Binding<'T> =
+                                    match LayoutTree.queryKey binding |> Option.bind found.TryFind with
+                                    | Some figures -> Binding.Static(Some(pick figures))
+                                    | None -> binding
 
-                        return! draw rest drawn read
-                    | _ -> return! draw rest tree read
+                                let kind = LayoutTree.withFigures (drawn List.head) (drawn id) n.Kind
+                                return! draw rest (applied [ TreeOp.EditNode(NodeId n.Id, kind) ] tree) (read @ more)
             }
 
             return! draw (LayoutTree.all tree) tree []
@@ -2505,10 +2676,13 @@ module LayoutTools =
 
     // ── Answers ───────────────────────────────────────────────────
 
-    let private refusal (tool: LayoutTool) (r: LayoutRefusal) : ToolHelpers.ToolAnswer = {
-        Text = sprintf "%s refused (%s): %s." (name tool) (LayoutRefusal.cause r) (LayoutRefusal.describe r)
+    let private refusedAs (tool: LayoutTool) (cause: string) (reason: string) : ToolHelpers.ToolAnswer = {
+        Text = sprintf "%s refused (%s): %s." (name tool) cause reason
         Parts = []
     }
+
+    let private refusal (tool: LayoutTool) (r: LayoutRefusal) : ToolHelpers.ToolAnswer =
+        refusedAs tool (LayoutRefusal.cause r) (LayoutRefusal.describe r)
 
     let private callerKey (caller: LayoutCaller) =
         caller.Scope.ScopeId + "\n" + caller.Access.UserId
@@ -2623,6 +2797,136 @@ module LayoutTools =
                             edit.Said
     }
 
+    // ── A composed block ──────────────────────────────────────────
+
+    /// The presentation requests the page holds: what a composed block may
+    /// draw. A pipeline's rows are drawn as a table a tool builds.
+    let private drawable (session: Session) : Map<string, PresentationRequest> =
+        session.Sidecar.Requests
+        |> Map.toList
+        |> List.choose (function
+            | key, PageRequest.Presentation(request, _) -> Some(key, request)
+            | _, PageRequest.Pipeline _ -> None)
+        |> Map.ofList
+
+    /// Each row or figure of a decoded block that names none of `requests`.
+    /// The profile's grammar reads one slot of each kind off the JSON; this
+    /// reads the node that would be stored, a metric's trend and comparisons
+    /// included.
+    let private ungrounded (requests: Map<string, PresentationRequest>) (node: Node<unit>) : ComposedBlockRefusal list =
+        LayoutTree.all node
+        |> List.collect (fun n ->
+            let rows =
+                LayoutTree.dataSource n
+                |> Option.map (fun (kind, key) -> kind, "source", key)
+                |> Option.toList
+
+            rows @ LayoutTree.figures n
+            |> List.choose (fun (kind, slot, key) ->
+                match key with
+                | None -> Some(ComposedBlockRefusal.InlineRows(n.Id, kind, slot))
+                | Some key when not (requests.ContainsKey key) ->
+                    Some(ComposedBlockRefusal.UnknownRequest(n.Id, kind, key))
+                | Some _ -> None))
+
+    /// The profile's refusal of a composed block: every finding, under the
+    /// cause they share, or `grammar` when they share none.
+    let private composedRefusal
+        (profile: RegisteredLanguageProfile)
+        (requests: Map<string, PresentationRequest>)
+        (refusals: ComposedBlockRefusal list)
+        : ToolHelpers.ToolAnswer =
+        let read (refusal: ComposedBlockRefusal) : string * string =
+            let reason = ComposedBlockRefusal.describe refusal
+
+            match refusal with
+            | ComposedBlockRefusal.Malformed _ -> LayoutRefusal.cause (LayoutRefusal.Arguments reason), reason
+            | ComposedBlockRefusal.InlineRows(id, _, _) -> LayoutRefusal.cause (LayoutRefusal.InlineRows id), reason
+            | ComposedBlockRefusal.UnknownRequest(id, _, key) ->
+                let unheld = LayoutRefusal.UnknownRequest(id, key)
+
+                LayoutRefusal.cause unheld,
+                sprintf
+                    "%s (its presentation requests: %s)"
+                    (LayoutRefusal.describe unheld)
+                    (if requests.IsEmpty then
+                         "none"
+                     else
+                         requests |> Map.toList |> List.map fst |> String.concat ", ")
+            | _ -> LayoutRefusal.cause (LayoutRefusal.Grammar [ reason ]), reason
+
+        let causes, reasons = refusals |> List.map read |> List.unzip
+
+        refusedAs
+            LayoutTool.AddBlock
+            (match List.distinct causes with
+             | [ cause ] -> cause
+             | _ -> LayoutRefusal.cause (LayoutRefusal.Grammar reasons))
+            (sprintf
+                "the language profile '%s' refuses the composed block: %s"
+                profile.Profile.Name
+                (String.concat "; " reasons))
+
+    /// Add the block the model composed, admitted under `profile`, where the
+    /// call places it. The node goes in as the model wrote it, its ids kept.
+    let private proposeComposed
+        (profile: RegisteredLanguageProfile)
+        (session: Session)
+        (args: Args)
+        (composed: JsonValue)
+        : Async<ToolHelpers.ToolAnswer> =
+        async {
+            let tool = LayoutTool.AddBlock
+
+            let besides =
+                [ "request"; "block"; "key"; "title" ]
+                |> List.tryFind (fun name ->
+                    match arg name args with
+                    | None
+                    | Some JsonValue.Null -> false
+                    | Some _ -> true)
+
+            match besides with
+            | Some name ->
+                return
+                    refusal
+                        tool
+                        (LayoutRefusal.Arguments(
+                            sprintf "'%s' describes a block drawn from a request; leave it out beside 'composed'" name
+                        ))
+            | None ->
+                let requests = drawable session
+
+                let admitted =
+                    RenderTools.validateComposedBlock profile requests (JsonHost.serialize composed)
+                    |> Result.bind (fun node ->
+                        match ungrounded requests node with
+                        | [] -> Ok node
+                        | refusals -> Error refusals)
+
+                match admitted with
+                | Error refusals -> return composedRefusal profile requests refusals
+                | Ok node ->
+                    let tree = session.Folded.Tree
+
+                    match placementOf args |> Result.bind (target tree node.Id) with
+                    | Error e -> return refusal tool e
+                    | Ok(parentId, order) ->
+                        let draws =
+                            match LayoutTree.referenced node with
+                            | [] -> ""
+                            | keys -> sprintf ", drawing %s" (keys |> List.map (sprintf "'%s'") |> String.concat ", ")
+
+                        return!
+                            proposeEdit
+                                tool
+                                session
+                                (unchanged
+                                    session
+                                    (reorder tree parentId order [ TreeOp.InsertChild(NodeId parentId, node) ])
+                                    [ sprintf "adds the composed block '%s' into '%s'%s" node.Id parentId draws ])
+        }
+
     let private proposeReset (session: Session) (layer: PageLayer) : Async<ToolHelpers.ToolAnswer> = async {
         let tool = LayoutTool.Reset
         let layers = session.Folded.Layers
@@ -2732,105 +3036,146 @@ module LayoutTools =
                         }
     }
 
+    /// The executor over explicit dependencies, `layout_add_block` taking a
+    /// block composed under `profile` when there is one.
+    let internal answerUnder
+        (profile: RegisteredLanguageProfile option)
+        (tool: LayoutTool)
+        (caller: LayoutCaller)
+        (argsJson: string)
+        : Async<ToolHelpers.ToolAnswer> =
+        async {
+            let delivery (args: Args) : Result<DateTime option, LayoutRefusal> =
+                match text RenderTools.DeliveryArgument args with
+                | Error e -> Error e
+                | Ok None -> Ok None
+                | Ok(Some text) ->
+                    match PresentationDay.tryParse text with
+                    | Some day -> Ok(Some day)
+                    | None ->
+                        Error(
+                            LayoutRefusal.Arguments(
+                                sprintf
+                                    "the '%s' '%s' is not a day written yyyy-MM-dd"
+                                    RenderTools.DeliveryArgument
+                                    text
+                            )
+                        )
+
+            match
+                argsOf profile.IsSome tool argsJson
+                |> Result.bind (fun args -> delivery args |> Result.map (fun d -> args, d))
+            with
+            | Error e -> return refusal tool e
+            | Ok(args, _) when tool = LayoutTool.Save -> return! save caller args
+            | Ok(args, delivery) ->
+                let caller =
+                    match delivery with
+                    | Some day -> {
+                        caller with
+                            Resolver = PageRequestResolver.atDelivery day caller.Resolver
+                      }
+                    | None -> caller
+
+                match pageOf args with
+                | Error e -> return refusal tool e
+                | Ok page ->
+                    match! open' caller page with
+                    | Error e -> return refusal tool e
+                    | Ok session ->
+                        match profile, tool, arg ComposedArgument args with
+                        | Some profile, LayoutTool.AddBlock, Some composed when composed <> JsonValue.Null ->
+                            return! proposeComposed profile session args composed
+                        | _ ->
+                            let! edit =
+                                match tool with
+                                | LayoutTool.AddBlock -> addBlock session args
+                                | LayoutTool.RemoveBlock -> async.Return(removeBlock session args)
+                                | LayoutTool.MoveBlock -> async.Return(moveBlock session args)
+                                | LayoutTool.SetRequest -> setRequest session args
+                                | LayoutTool.Retitle -> async.Return(retitle session args)
+                                | LayoutTool.SetSection -> async.Return(setSection session args)
+                                | LayoutTool.SetDefault -> setDefault session args
+                                | LayoutTool.Reset
+                                | LayoutTool.Save -> async.Return(Error(LayoutRefusal.Arguments "unreachable"))
+
+                            match tool with
+                            | LayoutTool.Reset ->
+                                match required "layer" args |> Result.bind layerOf with
+                                | Error e -> return refusal tool e
+                                | Ok layer -> return! proposeReset session layer
+                            | _ ->
+                                match edit with
+                                | Error e -> return refusal tool e
+                                | Ok edit -> return! proposeEdit tool session edit
+        }
+
     /// The executor over explicit dependencies — the testable core `answer`
     /// adapts `HttpContext` onto.
-    let answerWith (tool: LayoutTool) (caller: LayoutCaller) (argsJson: string) : Async<ToolHelpers.ToolAnswer> = async {
-        let delivery (args: Args) : Result<DateTime option, LayoutRefusal> =
-            match text RenderTools.DeliveryArgument args with
-            | Error e -> Error e
-            | Ok None -> Ok None
-            | Ok(Some text) ->
-                match PresentationDay.tryParse text with
-                | Some day -> Ok(Some day)
-                | None ->
-                    Error(
-                        LayoutRefusal.Arguments(
-                            sprintf "the '%s' '%s' is not a day written yyyy-MM-dd" RenderTools.DeliveryArgument text
-                        )
-                    )
+    let answerWith (tool: LayoutTool) (caller: LayoutCaller) (argsJson: string) : Async<ToolHelpers.ToolAnswer> =
+        answerUnder None tool caller argsJson
 
-        match
-            argsOf tool argsJson
-            |> Result.bind (fun args -> delivery args |> Result.map (fun d -> args, d))
-        with
-        | Error e -> return refusal tool e
-        | Ok(args, _) when tool = LayoutTool.Save -> return! save caller args
-        | Ok(args, delivery) ->
-            let caller =
-                match delivery with
-                | Some day -> {
-                    caller with
-                        Resolver = PageRequestResolver.atDelivery day caller.Resolver
-                  }
-                | None -> caller
+    let private answerRequest
+        (profile: RegisteredLanguageProfile option)
+        (tool: LayoutTool)
+        (ctx: HttpContext)
+        (argsJson: string)
+        : Async<ToolHelpers.ToolAnswer> =
+        async {
+            let runtime =
+                match ctx.RequestServices.GetService(typeof<LayoutToolsRuntime>) with
+                | :? LayoutToolsRuntime as runtime -> Some runtime
+                | _ -> None
 
-            match pageOf args with
-            | Error e -> return refusal tool e
-            | Ok page ->
-                match! open' caller page with
-                | Error e -> return refusal tool e
-                | Ok session ->
-                    let! edit =
-                        match tool with
-                        | LayoutTool.AddBlock -> addBlock session args
-                        | LayoutTool.RemoveBlock -> async.Return(removeBlock session args)
-                        | LayoutTool.MoveBlock -> async.Return(moveBlock session args)
-                        | LayoutTool.SetRequest -> setRequest session args
-                        | LayoutTool.Retitle -> async.Return(retitle session args)
-                        | LayoutTool.SetSection -> async.Return(setSection session args)
-                        | LayoutTool.SetDefault -> setDefault session args
-                        | LayoutTool.Reset
-                        | LayoutTool.Save -> async.Return(Error(LayoutRefusal.Arguments "unreachable"))
+            match runtime, FactBrowseHandler.factBrowseDeps ctx with
+            | None, _ ->
+                return
+                    refusal
+                        tool
+                        (LayoutRefusal.Unavailable
+                            "the page store is not composed in this deployment, so there is no page to edit")
+            | _, None ->
+                return
+                    refusal
+                        tool
+                        (LayoutRefusal.Unavailable
+                            "the fact store is not composed in this deployment, so no request resolves")
+            | Some runtime, Some deps ->
+                match! runtime.Resolvers.ForRequest ctx with
+                | Error e -> return refusal tool (LayoutRefusal.Unavailable(PageRefusal.describe e))
+                | Ok resolver ->
+                    let caller = {
+                        Scope = StorageScopeResolver.ScopeResolution.forRequest ctx
+                        Access = AIToolRegistry.reconstructAccessContext ctx
+                        Deps = deps
+                        Resolver = resolver
+                        Store = runtime.Store
+                        Proposals = runtime.Proposals
+                    }
 
-                    match tool with
-                    | LayoutTool.Reset ->
-                        match required "layer" args |> Result.bind layerOf with
-                        | Error e -> return refusal tool e
-                        | Ok layer -> return! proposeReset session layer
-                    | _ ->
-                        match edit with
-                        | Error e -> return refusal tool e
-                        | Ok edit -> return! proposeEdit tool session edit
-    }
+                    return! answerUnder profile tool caller argsJson
+        }
 
     /// The registered executor: the runtime the registration factory built,
     /// the fact browse's dependencies for this request, the scope the
     /// platform's scope resolution minted for it, and the access context the
     /// request carries.
-    let answer (tool: LayoutTool) (ctx: HttpContext) (argsJson: string) : Async<ToolHelpers.ToolAnswer> = async {
-        let runtime =
-            match ctx.RequestServices.GetService(typeof<LayoutToolsRuntime>) with
-            | :? LayoutToolsRuntime as runtime -> Some runtime
-            | _ -> None
+    let answer (tool: LayoutTool) (ctx: HttpContext) (argsJson: string) : Async<ToolHelpers.ToolAnswer> =
+        answerRequest None tool ctx argsJson
 
-        match runtime, FactBrowseHandler.factBrowseDeps ctx with
-        | None, _ ->
-            return
-                refusal
-                    tool
-                    (LayoutRefusal.Unavailable
-                        "the page store is not composed in this deployment, so there is no page to edit")
-        | _, None ->
-            return
-                refusal
-                    tool
-                    (LayoutRefusal.Unavailable
-                        "the fact store is not composed in this deployment, so no request resolves")
-        | Some runtime, Some deps ->
-            match! runtime.Resolvers.ForRequest ctx with
-            | Error e -> return refusal tool (LayoutRefusal.Unavailable(PageRefusal.describe e))
-            | Ok resolver ->
-                let caller = {
-                    Scope = StorageScopeResolver.ScopeResolution.forRequest ctx
-                    Access = AIToolRegistry.reconstructAccessContext ctx
-                    Deps = deps
-                    Resolver = resolver
-                    Store = runtime.Store
-                    Proposals = runtime.Proposals
-                }
-
-                return! answerWith tool caller argsJson
-    }
+    /// The composed tools with `layout_add_block` taking a block composed
+    /// under `profile`: its declaration, whatever offsets it offers, gains the
+    /// argument, and its executor closes over the profile.
+    let internal composingUnder
+        (profile: RegisteredLanguageProfile)
+        (tools: (AIToolDefinition * (HttpContext -> string -> Async<ToolHelpers.ToolAnswer>)) list)
+        : (AIToolDefinition * (HttpContext -> string -> Async<ToolHelpers.ToolAnswer>)) list =
+        tools
+        |> List.map (fun (definition, answer) ->
+            if definition.Name = name LayoutTool.AddBlock then
+                takingComposed (composedParameter profile) definition, answerRequest (Some profile) LayoutTool.AddBlock
+            else
+                definition, answer)
 
     /// Register the runtime: the page store and the resolvers, resolved here,
     /// in the registration factory, and the process's proposals.
