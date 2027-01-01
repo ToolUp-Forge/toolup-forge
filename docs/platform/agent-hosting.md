@@ -97,6 +97,27 @@ An off-the-shelf MCP client needs nothing else. Change the path with `McpOptions
 
 Two things a client author may notice: batching is unsupported (that revision removed it, so an array body is refused rather than partially handled), and `GET` on the same path answers `405` — this host serves no server-initiated stream, which the streamable-HTTP transport makes optional. `initialize` reports `tools.listChanged: false` honestly: the registry is fixed at compose.
 
+## Which tools can return a figure
+
+`AIToolEffects.mayCarryFigure` says of any tool definition whether its result can carry a figure; for a registered tool, pass its `Definition`. A tool author declares nothing extra: the answer is read from the definition's `Effects`.
+
+| The tool declares | Its result |
+|---|---|
+| `ReadFacts`, `ComputeFacts` or `ReadContent` | may carry a figure; documents and narratives hold figures too |
+| `Egress`, `External` or `Spend` | may carry a figure; the answer comes from outside the deployment |
+| only `WriteState` or `EmitsActions`, or no effects at all (`ToolEffectDeclaration.declare []`) | carries no figure |
+| nothing (`UndeclaredEffects`) | may carry a figure; the tool has not said |
+
+A tool with effects from several rows may carry a figure if any one of them may.
+
+The answer is only as good as the declaration. The envelope refuses an undeclared outbound request, host capability or scoped write made through the SDK's seams, but nothing refuses a read the body did not declare. So:
+
+- Declare every read the body makes, including one made only to word a message. A tool that saves an order and answers with the order's total reads facts.
+- Leave figures out of fixed text. `describe_method` carries no figure and answers with what a method card's author wrote, so a card's examples should describe a result rather than quote a live value.
+- Test a tool you class as carrying no figure: call it over a store that holds known values and check that none of them is in its answer. The SDK's own tests do this for every such tool it ships, and fail when one is added that they do not call.
+
+[Declaring effects and the tool policy](../ai/extending.md#declaring-effects-and-the-tool-policy) shows the declaration in a full definition.
+
 ## Budgets and rate limits
 
 Both are declared per agent, and both ride substrate the platform already has rather than a model of their own.
