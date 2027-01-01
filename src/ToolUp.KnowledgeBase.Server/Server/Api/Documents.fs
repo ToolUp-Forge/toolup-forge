@@ -46,20 +46,37 @@ let private contentHashOf (bytes: byte[]) : string =
 let private contentHashIndex (deps: KnowledgeApiDeps) : SecondaryIndex.BlobIndex<string, string> =
     SecondaryIndex.BlobIndex.create deps.Storage deps.Scope.Container "_platform/kb-content-hash" id id Some
 
+/// The scope's documents, as the caller may list them: none for a caller the
+/// deployment's upload collection does not admit.
 let private listCatalogDocuments (deps: KnowledgeApiDeps) : Async<KnowledgeDocument list> = async {
-    match! (KnowledgeApiDeps.catalogStore deps).ListDocuments deps.Scope.Container with
-    | Ok documents -> return documents
-    | Error error ->
-        deps.Logger.Error(
-            sprintf
-                "[KnowledgeBase] %s; listing the scope '%s' as empty."
-                (CatalogReadError.describe error)
-                deps.Scope.Container,
-            None
-        )
-
+    if not (KnowledgeApiDeps.readsDocuments deps) then
         return []
+    else
+        match! (KnowledgeApiDeps.catalogStore deps).ListDocuments deps.Scope.Container with
+        | Ok documents -> return documents
+        | Error error ->
+            deps.Logger.Error(
+                sprintf
+                    "[KnowledgeBase] %s; listing the scope '%s' as empty."
+                    (CatalogReadError.describe error)
+                    deps.Scope.Container,
+                None
+            )
+
+            return []
 }
+
+/// The document `docId` in the caller's scope, for a handler that shows it to
+/// the caller. A caller the deployment's upload collection does not admit finds
+/// no document, so it is answered as for an id that does not exist.
+let private tryReadDocument
+    (deps: KnowledgeApiDeps)
+    (docId: string)
+    : Async<Result<KnowledgeDocument option, CatalogReadError>> =
+    if KnowledgeApiDeps.readsDocuments deps then
+        (KnowledgeApiDeps.catalogStore deps).TryGetDocument(deps.Scope.Container, docId)
+    else
+        async.Return(Ok None)
 
 /// Scope-local duplicate lookup via the composed `IKnowledgeCatalogStore`
 /// (with content-hash secondary index maintained for default blob storage).
@@ -1438,9 +1455,7 @@ let getScopeUsage (deps: KnowledgeApiDeps) : Async<KnowledgeScopeUsage> = async 
 /// (no existence oracle, same posture as `getOriginalDocument`'s
 /// `NotInScope`).
 let getDocumentVersions (deps: KnowledgeApiDeps) (docId: string) : Async<KnowledgeDocumentVersion list> = async {
-    let catalog = KnowledgeApiDeps.catalogStore deps
-
-    match! catalog.TryGetDocument(deps.Scope.Container, docId) with
+    match! tryReadDocument deps docId with
     | Error error ->
         deps.Logger.Error(
             sprintf "[KnowledgeBase] %s; listing versions of '%s' as empty." (CatalogReadError.describe error) docId,
@@ -1450,7 +1465,7 @@ let getDocumentVersions (deps: KnowledgeApiDeps) (docId: string) : Async<Knowled
         return []
     | Ok None -> return []
     | Ok(Some current) ->
-        let! superseded = catalog.ListVersions(deps.Scope.Container, docId)
+        let! superseded = (KnowledgeApiDeps.catalogStore deps).ListVersions(deps.Scope.Container, docId)
 
         let currentRecord: KnowledgeDocumentVersion = {
             DocumentId = current.Id
@@ -1822,7 +1837,7 @@ let private getOriginalDocumentCore
                 ))
 
         try
-            match! (KnowledgeApiDeps.catalogStore deps).TryGetDocument(deps.Scope.Container, docId) with
+            match! tryReadDocument deps docId with
             | Error error -> return Error(OriginalRetrievalFailed(CatalogReadError.describe error))
             | Ok None ->
                 do! denied "NotInScope"
@@ -1979,7 +1994,7 @@ let getOriginalDelivery
                     ))
 
             try
-                match! (KnowledgeApiDeps.catalogStore deps).TryGetDocument(deps.Scope.Container, docId) with
+                match! tryReadDocument deps docId with
                 | Error error -> return Error(OriginalRetrievalFailed(CatalogReadError.describe error))
                 | Ok None ->
                     // Scope gate. Nothing below this line runs for a caller
@@ -2098,9 +2113,14 @@ let getOriginalDeliveryRedacted
 
 /// A document's ingestion status: its attempt's while one is in flight,
 /// else the catalog entry's. Read from storage on every call, so every replica
-/// answers the same.
+/// answers the same. A caller who may not read the document is answered as for
+/// an id that does not exist.
 let getStatus (deps: KnowledgeApiDeps) (docId: string) : Async<IngestionStatus> = async {
-    let! record = (attemptRecords deps.Storage).Read(deps.Scope.Container, ingestionAttemptBlobName docId)
+    let! record =
+        if KnowledgeApiDeps.readsDocuments deps then
+            (attemptRecords deps.Storage).Read(deps.Scope.Container, ingestionAttemptBlobName docId)
+        else
+            async.Return None
 
     match record with
     | Some record when
@@ -2109,7 +2129,7 @@ let getStatus (deps: KnowledgeApiDeps) (docId: string) : Async<IngestionStatus> 
         ->
         return record.Status
     | _ ->
-        match! (KnowledgeApiDeps.catalogStore deps).TryGetDocument(deps.Scope.Container, docId) with
+        match! tryReadDocument deps docId with
         | Ok(Some doc) -> return doc.Status
         | _ -> return Failed "Document not found"
 }
