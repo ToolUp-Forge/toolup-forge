@@ -576,6 +576,22 @@ that is composed and then replaced is refused with exit code 2, naming the store
 before anything is read. A composition with no PostgreSQL store composed through that call runs
 `--ids` over the blob store only, and says so.
 
+**A fact with no value stops its scope's id move.** A stored fact whose value is missing or null has nothing to be
+written under a new id, so `--ids` refuses the scope that holds it, dry run or not, and writes nothing in it. The
+report names every fact that stopped the scope and why, and the blob store and the PostgreSQL store give the same
+cause:
+
+```text
+  blob REFUSED: scope team-a holds 1 blob(s) that do not read as their own fact; nothing was migrated: _facts/<id>.json (the fact's value is missing or null)
+  postgres REFUSED: scope team-a holds 1 row(s) that do not read as their own fact; nothing was migrated: <id> (the fact's value is missing or null)
+```
+
+The other scopes still run, and the task exits `1`. The refusal covers a fact already under its current id too: until
+this release such a fact was passed over and the scope reported as migrated. The migration never supplies a value,
+drops the fact or rewrites it. Restore the named blob or row from a backup that holds its value, or remove it if the
+deployment can do without the fact, then run `--ids` again. Until then the scope's facts stay under the ids they have,
+and a read of one still under an old id answers a `StorageFault` that names the migration.
+
 ## The period index
 
 Both writers keep a table's committed periods out of its head, in a period index under

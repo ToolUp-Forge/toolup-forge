@@ -2342,13 +2342,21 @@ type BlobFactStore
     /// second run over a migrated scope plans nothing and writes nothing.
     ///
     /// `dryRun` reads and plans and writes nothing. A scope holding a blob
-    /// that does not read as its own fact (`ExportScope`'s `Unreadable`)
-    /// is refused, naming each one, before anything is written. Run it
-    /// with the deployment's writers stopped: the plan is a snapshot.
+    /// that does not read as its own fact (`ExportScope`'s `Unreadable`),
+    /// or a fact whose value is missing or null, is refused, dry run or not,
+    /// naming each one, before anything is written. Run it with the
+    /// deployment's writers stopped: the plan is a snapshot.
     member this.MigrateIds(scopeId: string, dryRun: bool) : Async<Result<FactIdMigrationReport, string>> = async {
         let! export = this.ExportScope scopeId
 
-        match export.Unreadable with
+        // A fact's id is not made of its value, so a legacy fact with no
+        // value reads here; it could never be written under a new id.
+        let valueless =
+            export.Facts
+            |> List.filter (fun f -> isNull (box f.Value))
+            |> List.map (fun f -> blobName f.FactId, "the fact's value is missing or null")
+
+        match export.Unreadable @ valueless with
         | _ :: _ as unreadable ->
             let named =
                 unreadable

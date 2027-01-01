@@ -3914,9 +3914,10 @@ let private storedFor (d: FactDraft) : Fact = {
     Disclosure = d.Disclosure
 }
 
-let private migrationHarness (surfaces: FactSurfaceOptions) () : IFactStoreContract.FactIdMigrationHarness =
-    let storage = InMemoryBlobStorage.InMemoryBlobStorage() :> IBlobStorage
-
+let private migrationHarnessOver
+    (storage: IBlobStorage)
+    (surfaces: FactSurfaceOptions)
+    : IFactStoreContract.FactIdMigrationHarness =
     let store =
         BlobFactStore(
             storage,
@@ -3956,24 +3957,52 @@ let private migrationHarness (surfaces: FactSurfaceOptions) () : IFactStoreContr
         Migrate = fun dryRun -> store.MigrateIds(scope, dryRun)
     }
 
-/// A legacy fact's value member, damaged as a saved fact can hold it.
-let private legacyValueDamages: (string * (Nodes.JsonObject -> unit)) list = [
-    "its value missing", (fun node -> node.Remove "Value" |> ignore)
-    "a null value", (fun node -> node["Value"] <- null)
+let private migrationHarness (surfaces: FactSurfaceOptions) () : IFactStoreContract.FactIdMigrationHarness =
+    migrationHarnessOver (InMemoryBlobStorage.InMemoryBlobStorage()) surfaces
+
+/// A fact's value member, damaged as a saved fact can hold it: in the
+/// legacy saved shape (`Value`) or the specification's encoding (`value`).
+let private valueDamages: (string * (string -> Nodes.JsonObject -> unit)) list = [
+    "its value missing", (fun name node -> Expect.isTrue (node.Remove name) $"the saved fact holds {name}")
+    "a null value",
+    (fun name node ->
+        Expect.isTrue (node.ContainsKey name) $"the saved fact holds {name}"
+        node[name] <- null)
 ]
 
-/// What the store does today with either damage, step by step: pinned so a
-/// change to it is a decision, not a drift. The fact awaits migration (a
-/// storage fault, and the export reads it with its value null); the
-/// migration's write raises rather than answering, having written and
-/// deleted nothing, so the fact stays as saved under its legacy id.
-let private legacyValueOutcome (_: string) : string list = [
-    "read under the legacy id: StorageFault"
-    "export: 1 fact(s) [(true, true)], 0 unreadable"
-    "migrate: raises NullReferenceException"
-    "export after: 1 fact(s) [(true, true)], 0 unreadable"
-    "read under the legacy id after: StorageFault"
-]
+/// `text` with its value member damaged by `edit`.
+let private withValueDamaged (edit: string -> Nodes.JsonObject -> unit) (name: string) (text: string) =
+    let node = Nodes.JsonNode.Parse(text).AsObject()
+    edit name node
+    node.ToJsonString()
+
+/// The id migration's refusal of a scope, naming each offending blob.
+let private refusedScope (scope: string) (offenders: (string * string) list) =
+    sprintf
+        "scope %s holds %d blob(s) that do not read as their own fact; nothing was migrated: %s"
+        scope
+        offenders.Length
+        (offenders
+         |> List.map (fun (factId, why) -> sprintf "_facts/%s.json (%s)" factId why)
+         |> String.concat "; ")
+
+/// What the store does with either damage, step by step. The fact awaits
+/// migration (a storage fault, and the export reads it with its value
+/// null); the migration refuses the scope naming the fact, planned or run,
+/// first or again, and the fact stays as saved under its legacy id.
+let private legacyValueOutcome (scope: string) (factId: string) : string list =
+    let refused =
+        "Error: " + refusedScope scope [ factId, "the fact's value is missing or null" ]
+
+    [
+        "read under the legacy id: StorageFault"
+        "export: 1 fact(s) [(true, true)], 0 unreadable"
+        "dry run: " + refused
+        "migrate: " + refused
+        "migrate again: " + refused
+        "export after: 1 fact(s) [(true, true)], 0 unreadable"
+        "read under the legacy id after: StorageFault"
+    ]
 
 let factIdTests =
     testList "Phase 1089 — fact ids on the canonical frame" [
@@ -4068,7 +4097,7 @@ let factIdTests =
         }
 
         testList "a legacy fact whose value is missing or null, through the id migration" [
-            for damage, edit in legacyValueDamages ->
+            for damage, edit in valueDamages do
                 testCaseAsync $"a legacy fact with {damage}: read, migrated, read again"
                 <| async {
                     let h = migrationHarness FactSurfaceOptions.disabled ()
@@ -4080,11 +4109,10 @@ let factIdTests =
                             FactId = IFactStoreContract.legacyFactId v1
                     }
 
-                    let node =
-                        Nodes.JsonNode.Parse(JsonSerializer.Serialize(v1, FactStorageJson.options)).AsObject()
-
-                    edit node
-                    do! h.SeedSaved [ v1, node.ToJsonString() ]
+                    do!
+                        h.SeedSaved [
+                            v1, withValueDamaged edit "Value" (JsonSerializer.Serialize(v1, FactStorageJson.options))
+                        ]
 
                     let trace = ResizeArray<string>()
                     let note step (text: string) = trace.Add(step + ": " + text)
@@ -4122,20 +4150,138 @@ let factIdTests =
                     do! attempt "read under the legacy id" (got v1.FactId)
                     do! attempt "export" (exported ())
 
-                    do!
-                        attempt
-                            "migrate"
-                            (async {
-                                match! h.Migrate false with
-                                | Ok r -> return sprintf "Ok, read %d, rekeyed %d" r.FactsRead r.Rekeyed
-                                | Error e -> return "Error: " + e
-                            })
+                    for step, dryRun in [ "dry run", true; "migrate", false; "migrate again", false ] do
+                        do!
+                            attempt
+                                step
+                                (async {
+                                    match! h.Migrate dryRun with
+                                    | Ok r -> return sprintf "Ok, read %d, rekeyed %d" r.FactsRead r.Rekeyed
+                                    | Error e -> return "Error: " + e
+                                })
 
                     do! attempt "export after" (exported ())
                     do! attempt "read under the legacy id after" (got v1.FactId)
 
-                    Expect.sequenceEqual trace (legacyValueOutcome damage) "the behaviour on the tree, pinned"
+                    Expect.sequenceEqual trace (legacyValueOutcome h.Scope v1.FactId) "each step's answer"
                 }
+
+                // The scope around the damaged fact: two legacy facts that
+                // would move, the second superseding the first. They stay
+                // where they are until the damaged fact is gone.
+                for shape, factId, member', text in
+                    [
+                        "under a legacy id",
+                        IFactStoreContract.legacyFactId,
+                        "Value",
+                        (fun f -> JsonSerializer.Serialize(f, FactStorageJson.options))
+                        "in the legacy shape under its current id",
+                        Fact.computeFor,
+                        "Value",
+                        (fun f -> JsonSerializer.Serialize(f, FactStorageJson.options))
+                        "in the specification's encoding",
+                        Fact.computeFor,
+                        "value",
+                        (fun f -> FactWire.writeFact f |> Result.defaultWith (Refusal.describe >> failtest))
+                    ] do
+                    testCaseAsync $"a fact with {damage}, {shape}, stops its scope, and nothing stored changes"
+                    <| async {
+                        let storage = InMemoryBlobStorage.InMemoryBlobStorage() :> IBlobStorage
+                        let h = migrationHarnessOver storage FactSurfaceOptions.always
+                        let addressed recipe (f: Fact) = { f with FactId = recipe f }
+
+                        let v1 =
+                            addressed IFactStoreContract.legacyFactId (storedFor (goldenDraft [ inputA ]))
+
+                        let v2 =
+                            addressed IFactStoreContract.legacyFactId {
+                                storedFor (goldenDraft [ inputB ]) with
+                                    Supersedes = Some v1.FactId
+                            }
+
+                        let damaged = addressed factId (storedFor (goldenDraft [ inputA; inputB ]))
+                        do! h.SeedRaw [ v1; v2 ]
+                        do! h.SeedSaved [ damaged, withValueDamaged edit member' (text damaged) ]
+
+                        let stored () = async {
+                            let! names = storage.List(h.Scope, "")
+                            let blobs = ResizeArray()
+
+                            for name in List.sort names do
+                                match! storage.Download(h.Scope, name) with
+                                | Ok bytes -> blobs.Add(name, Convert.ToHexString bytes)
+                                | Error e -> failtestf "could not read %s: %s" name e
+
+                            return List.ofSeq blobs
+                        }
+
+                        let! before = stored ()
+                        Expect.hasLength before 6 "three facts and their leaves at rest"
+                        let refusals = ResizeArray()
+
+                        for dryRun in [ true; false; false ] do
+                            match! h.Migrate dryRun with
+                            | Ok r -> failtestf "expected the scope refused, got %s" (FactIdMigration.render r)
+                            | Error e -> refusals.Add e
+
+                        let refusal = refusals[0]
+                        Expect.allEqual refusals refusal "a dry run, a run and a second run answer alike"
+                        Expect.stringContains refusal damaged.FactId "the refusal names the fact"
+                        Expect.stringContains refusal "holds 1 blob(s)" "and only that one"
+                        Expect.stringContains refusal "value" "and the cause"
+                        Expect.isFalse (refusal.Contains v1.FactId) "the sound facts are not named"
+
+                        let! after = stored ()
+                        Expect.equal after before "every stored byte is as it was"
+
+                        // The damaged fact was the only thing in the way.
+                        let! _ = storage.Delete(h.Scope, sprintf "_facts/%s.json" damaged.FactId)
+
+                        match! h.Migrate false with
+                        | Ok r -> Expect.equal r.Rekeyed 2 "without it the rest of the scope moves"
+                        | Error e -> failtestf "expected the scope migrated, got %s" e
+                    }
+
+            testCaseAsync "one refusal names every fact that stops the scope, each with its own cause"
+            <| async {
+                let h = migrationHarness FactSurfaceOptions.disabled ()
+
+                let legacy inputs =
+                    let f = storedFor (goldenDraft inputs)
+
+                    {
+                        f with
+                            FactId = IFactStoreContract.legacyFactId f
+                    }
+
+                let valueless, metricless = legacy [ inputA ], legacy [ inputB ]
+
+                let saved (f: Fact) =
+                    JsonSerializer.Serialize(f, FactStorageJson.options)
+
+                let remove name (node: Nodes.JsonObject) = node.Remove name |> ignore
+
+                do!
+                    h.SeedSaved [
+                        valueless, withValueDamaged remove "Value" (saved valueless)
+                        metricless, withValueDamaged remove "Metric" (saved metricless)
+                    ]
+
+                match! h.Migrate false with
+                | Ok r -> failtestf "expected the scope refused, got %s" (FactIdMigration.render r)
+                | Error refusal ->
+                    Expect.stringContains refusal "holds 2 blob(s)" "both counted"
+
+                    Expect.stringContains
+                        refusal
+                        (sprintf "_facts/%s.json (the fact's value is missing or null)" valueless.FactId)
+                        "the fact with no value"
+
+                    Expect.stringContains
+                        refusal
+                        (sprintf "_facts/%s.json (does not parse as a fact" metricless.FactId)
+                        "and the one with no metric"
+            }
         ]
     ]
 

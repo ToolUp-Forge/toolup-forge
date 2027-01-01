@@ -1417,10 +1417,12 @@ module FactStoreMigration =
     /// One transaction under the scope's exclusive write lock: the scope
     /// moves whole or not at all, and a second run plans nothing.
     ///
-    /// `dryRun` reads and plans and writes nothing. A row whose payload
-    /// names a different fact id than its `fact_id` column is refused,
-    /// naming the row, before anything is written. Run it with the
-    /// deployment's writers stopped.
+    /// `dryRun` reads and plans and writes nothing. A scope holding a row
+    /// whose payload does not read as a fact, names a different fact id than
+    /// its `fact_id` column, or holds a fact whose value is missing or null
+    /// is refused, dry run or not, naming each one, before anything is
+    /// written: what `BlobFactStore.MigrateIds` refuses, in its words. Run it
+    /// with the deployment's writers stopped.
     let migrateIds
         (target: PostgresFactStore)
         (scope: string)
@@ -1430,29 +1432,41 @@ module FactStoreMigration =
             let! rows = readTargetRows target scope
             // A row under a pre-canonical id does not read through the
             // verifying reader; this is the read that exists to re-key it.
-            let stored =
+            // A fact's id is not made of its value, so a legacy fact with no
+            // value reads too; it could never be written under a new id.
+            let read =
                 rows
                 |> List.map (fun r ->
                     match FactIdMigrationRead.read r.Payload with
-                    | Ok f -> r, f
-                    | Error refusal -> invalidOp (sprintf "row %s: %s" r.FactId (Refusal.describe refusal)))
+                    | Error refusal ->
+                        Error(r.FactId, sprintf "does not parse as a fact: %s" (Refusal.describe refusal))
+                    | Ok f when r.FactId <> f.FactId ->
+                        Error(r.FactId, sprintf "holds fact %s, not the fact its row addresses" f.FactId)
+                    | Ok f when isNull (box f.Value) -> Error(r.FactId, "the fact's value is missing or null")
+                    | Ok f -> Ok f)
 
-            match stored |> List.filter (fun (r, f) -> r.FactId <> f.FactId) with
-            | _ :: _ as mismatched ->
+            match
+                read
+                |> List.choose (function
+                    | Error e -> Some e
+                    | Ok _ -> None)
+            with
+            | _ :: _ as unreadable ->
                 let named =
-                    mismatched
-                    |> List.map (fun (r, f) -> sprintf "%s (payload names %s)" r.FactId f.FactId)
+                    unreadable
+                    |> List.map (fun (factId, why) -> sprintf "%s (%s)" factId why)
                     |> String.concat "; "
 
                 return
                     Error(
                         sprintf
-                            "scope %s holds rows whose payload is another fact; nothing was migrated: %s"
+                            "scope %s holds %d row(s) that do not read as their own fact; nothing was migrated: %s"
                             scope
+                            unreadable.Length
                             named
                     )
             | [] ->
-                let facts = stored |> List.map snd
+                let facts = read |> List.choose Result.toOption
                 let changes = FactIdMigration.plan facts
                 let report = FactIdMigration.report scope dryRun facts.Length changes
 

@@ -8794,9 +8794,15 @@ let private taintRekeyLive (conn: string) =
             |> Map.ofList
     }
 
-    let factIds (scope: string) = async {
+    // The scope's rows, read past the store: each id and its payload's text.
+    let storedRows (scope: string) = async {
         let! rows = pairs (sprintf "SELECT fact_id, payload FROM %s WHERE scope = @scope" TestTable) scope
-        return rows |> List.map fst |> Set.ofList
+        return Map.ofList rows
+    }
+
+    let factIds (scope: string) = async {
+        let! rows = storedRows scope
+        return rows |> Map.keys |> Set.ofSeq
     }
 
     let indexOf (rows: Map<string, DisclosureTaintNode>) =
@@ -8917,6 +8923,19 @@ let private taintRekeyLive (conn: string) =
         | Ok r -> r
         | Error e -> failtestf "expected the migration to run, got %s" e
 
+    let damagePayload (scope: string) (factId: string) (payload: string) =
+        run (sprintf "UPDATE %s SET payload = @payload WHERE scope = @scope AND fact_id = @id" TestTable) [
+            "scope", box scope
+            "id", box factId
+            "payload", box payload
+        ]
+
+    // `text` with its member `name` damaged by `edit`.
+    let withMember (edit: string -> Nodes.JsonObject -> unit) (name: string) (text: string) =
+        let node = Nodes.JsonNode.Parse(text).AsObject()
+        edit name node
+        node.ToJsonString()
+
     testList "Phase 1586 — the id migration re-keys the disclosure-taint index (live)" [
 
         testCaseAsync "every node moves with its fact, a dropped row's node goes, and the walk answers as before"
@@ -9031,6 +9050,108 @@ let private taintRekeyLive (conn: string) =
             Expect.equal (migrated again).Rekeyed 0 "a second run plans nothing"
             let! twice = taintRows scope
             Expect.equal twice once "and leaves every node as the first run did"
+        }
+
+        // A stored fact with no value, in each form a row can hold it. The
+        // cause named is the blob store's, word for word, for the shape the
+        // migration reads; the specification's encoding is refused by its
+        // decoder, in the decoder's words.
+        for damage, edit in
+            [
+                "its value missing",
+                (fun (name: string) (node: Nodes.JsonObject) ->
+                    Expect.isTrue (node.Remove name) $"the stored fact holds {name}")
+                "a null value",
+                (fun name node ->
+                    Expect.isTrue (node.ContainsKey name) $"the stored fact holds {name}"
+                    node[name] <- null)
+            ] do
+            for shape, legacyId, member', text, cause in
+                [
+                    "under a legacy id",
+                    true,
+                    "Value",
+                    (fun (f: Fact) -> JsonSerializer.Serialize(f, FactStorageJson.options)),
+                    "the fact's value is missing or null"
+                    "in the legacy shape under its current id",
+                    false,
+                    "Value",
+                    (fun f -> JsonSerializer.Serialize(f, FactStorageJson.options)),
+                    "the fact's value is missing or null"
+                    "in the specification's encoding",
+                    false,
+                    "value",
+                    (fun f -> FactWire.writeFact f |> Result.defaultWith (Refusal.describe >> failtest)),
+                    "does not parse as a fact"
+                ] do
+                testCaseAsync $"a fact with {damage}, {shape}, stops its scope, and no row or node changes"
+                <| async {
+                    let! target, scope, at = seed ()
+                    let damaged = if legacyId then at.Derived else at.Current
+                    do! damagePayload scope damaged.FactId (withMember edit member' (text damaged))
+
+                    let! rowsBefore = storedRows scope
+                    let! nodesBefore = taintRows scope
+                    let refusals = ResizeArray()
+
+                    for dryRun in [ true; false; false ] do
+                        match! FactStoreMigration.migrateIds target scope dryRun with
+                        | Ok r -> failtestf "expected the scope refused, got %s" (FactIdMigration.render r)
+                        | Error e -> refusals.Add e
+
+                    let refusal = refusals[0]
+                    Expect.allEqual refusals refusal "a dry run, a run and a second run answer alike"
+
+                    Expect.stringStarts
+                        refusal
+                        (sprintf
+                            "scope %s holds 1 row(s) that do not read as their own fact; nothing was migrated: %s (%s"
+                            scope
+                            damaged.FactId
+                            cause)
+                        "the refusal names the one fact and the cause"
+
+                    let! rowsAfter = storedRows scope
+                    let! nodesAfter = taintRows scope
+                    Expect.equal rowsAfter rowsBefore "every row is as it was, its payload byte for byte"
+                    Expect.equal nodesAfter nodesBefore "and every node"
+
+                    // The damaged fact was the only thing in the way.
+                    do!
+                        run (sprintf "DELETE FROM %s WHERE scope = @scope AND fact_id = @id" TestTable) [
+                            "scope", box scope
+                            "id", box damaged.FactId
+                        ]
+
+                    let! report = FactStoreMigration.migrateIds target scope false
+                    let moved = if legacyId then 2 else 3
+                    Expect.equal (migrated report).Rekeyed moved "without it the rest of the scope moves"
+                }
+
+        testCaseAsync "one refusal names every row that stops the scope, each with its own cause"
+        <| async {
+            let! target, scope, at = seed ()
+            let remove name (node: Nodes.JsonObject) = node.Remove name |> ignore
+
+            let saved (f: Fact) =
+                JsonSerializer.Serialize(f, FactStorageJson.options)
+
+            do! damagePayload scope at.Restricted.FactId (withMember remove "Value" (saved at.Restricted))
+            do! damagePayload scope at.Derived.FactId (withMember remove "Metric" (saved at.Derived))
+            do! damagePayload scope at.Twice.FactId (saved at.Current)
+
+            match! FactStoreMigration.migrateIds target scope false with
+            | Ok r -> failtestf "expected the scope refused, got %s" (FactIdMigration.render r)
+            | Error refusal ->
+                Expect.stringContains refusal "holds 3 row(s)" "all three counted"
+
+                for factId, cause in
+                    [
+                        at.Restricted.FactId, "the fact's value is missing or null"
+                        at.Derived.FactId, "does not parse as a fact"
+                        at.Twice.FactId, sprintf "holds fact %s, not the fact its row addresses" at.Current.FactId
+                    ] do
+                    Expect.stringContains refusal (sprintf "%s (%s" factId cause) $"{factId}, and why"
         }
     ]
 
