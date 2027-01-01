@@ -813,15 +813,22 @@ module internal LayoutTree =
             }
         | other -> other
 
-    /// Every request key the tree's data-bearing nodes name.
+    /// Every request key the tree's data-bearing nodes name, a metric's by its
+    /// value alone.
     let referenced (tree: Node<unit>) : string list =
         all tree
-        |> List.collect (fun n ->
+        |> List.choose (fun n ->
             match n.Kind with
-            | NodeKind.Chart spec -> Option.toList (queryKey spec.Source)
-            | NodeKind.DataGrid spec -> Option.toList (queryKey spec.Source)
-            | _ -> figureKeys n)
+            | NodeKind.Chart spec -> queryKey spec.Source
+            | NodeKind.DataGrid spec -> queryKey spec.Source
+            | NodeKind.Metric spec -> queryKey spec.Value
+            | NodeKind.Sparkline spec -> queryKey spec.Source
+            | _ -> None)
         |> List.distinct
+
+    /// `referenced`, and every key a metric's trend or comparisons name.
+    let referencedByFigures (tree: Node<unit>) : string list =
+        referenced tree @ (all tree |> List.collect figureKeys) |> List.distinct
 
     let slug (text: string) : string =
         let chars =
@@ -1338,8 +1345,8 @@ module LayoutTools =
             |> Result.mapError (fun e -> LayoutRefusal.Arguments(sprintf "'request': %s" (PageRequestError.describe e)))
         | None -> Error(LayoutRefusal.Arguments "'request' is required")
 
-    /// The requests reachable from the tree's bindings through `dependsOn`.
-    let private reachable (tree: Node<unit>) (requests: Map<string, PageRequest>) : Map<string, PageRequest> =
+    /// The requests reachable from `named` through `dependsOn`.
+    let private reachable (named: string list) (requests: Map<string, PageRequest>) : Map<string, PageRequest> =
         let rec close (seen: Set<string>) (frontier: string list) =
             match frontier with
             | [] -> seen
@@ -1353,7 +1360,7 @@ module LayoutTools =
 
                 close (seen.Add key) (deps @ rest)
 
-        let keep = close Set.empty (LayoutTree.referenced tree)
+        let keep = close Set.empty named
         requests |> Map.filter (fun key _ -> keep.Contains key)
 
     /// Apply a page's standing defaults (or a change) to a request: the site
@@ -1492,10 +1499,14 @@ module LayoutTools =
         Page: PageRef
         Folded: FoldedPage
         Sidecar: PageRequestSidecar
+        /// Whether the page's metrics and sparklines follow, keep and preview
+        /// every request they name: under a language profile, which lets the
+        /// model compose one. Without, they stay as the page stores them.
+        Figures: bool
         Resolved: Dictionary<string, Result<PageResolution * Table, LayoutRefusal>>
     }
 
-    let private open' (caller: LayoutCaller) (page: PageRef) : Async<Result<Session, LayoutRefusal>> = async {
+    let private open' (figures: bool) (caller: LayoutCaller) (page: PageRef) : Async<Result<Session, LayoutRefusal>> = async {
         match! caller.Store.ReadFolded(caller.Scope, caller.Access, page) with
         | Error e -> return Error(LayoutRefusal.Store e)
         | Ok folded ->
@@ -1511,6 +1522,7 @@ module LayoutTools =
                     Page = page
                     Folded = folded
                     Sidecar = sidecar
+                    Figures = figures
                     Resolved = Dictionary()
                 })
     }
@@ -1819,7 +1831,8 @@ module LayoutTools =
 
     /// Rebind every node drawing `oldKey` to `newKey`, re-reading the chart
     /// fields and grid columns from the new request's resolution. A metric or
-    /// sparkline names no column, so it needs none.
+    /// sparkline, rebound when the session's figures follow, names no column,
+    /// so it needs none.
     let private rebind
         (session: Session)
         (tree: Node<unit>)
@@ -1844,9 +1857,12 @@ module LayoutTools =
             // A metric's comparisons are not addressable by a granular op, and
             // neither kind holds children, so the whole kind is the edit.
             let figures =
-                LayoutTree.all tree
-                |> List.filter (fun n -> LayoutTree.figureKeys n |> List.contains oldKey)
-                |> List.map (fun n -> TreeOp.EditNode(NodeId n.Id, LayoutTree.withFigures renamed renamed n.Kind))
+                if session.Figures then
+                    LayoutTree.all tree
+                    |> List.filter (fun n -> LayoutTree.figureKeys n |> List.contains oldKey)
+                    |> List.map (fun n -> TreeOp.EditNode(NodeId n.Id, LayoutTree.withFigures renamed renamed n.Kind))
+                else
+                    []
 
             if List.isEmpty bound then
                 return Ok figures
@@ -2490,7 +2506,13 @@ module LayoutTools =
                 if not introduced.IsEmpty then
                     return Error(LayoutRefusal.Grammar(Set.toList introduced))
                 else
-                    let requests = reachable edited edit.Requests
+                    let named =
+                        if session.Figures then
+                            LayoutTree.referencedByFigures edited
+                        else
+                            LayoutTree.referenced edited
+
+                    let requests = reachable named edit.Requests
 
                     let charts =
                         touched edited edit.Ops
@@ -2655,6 +2677,7 @@ module LayoutTools =
                             | Error refusal -> notShown n (LayoutRefusal.describe refusal), read
 
                         return! draw rest (applied ops tree) read
+                    | _ when not session.Figures -> return! draw rest tree read
                     | _ ->
                         match LayoutTree.figureKeys n |> List.filter requests.ContainsKey with
                         | [] -> return! draw rest tree read
@@ -2913,7 +2936,7 @@ module LayoutTools =
                     | Error e -> return refusal tool e
                     | Ok(parentId, order) ->
                         let draws =
-                            match LayoutTree.referenced node with
+                            match LayoutTree.referencedByFigures node with
                             | [] -> ""
                             | keys -> sprintf ", drawing %s" (keys |> List.map (sprintf "'%s'") |> String.concat ", ")
 
@@ -3036,8 +3059,9 @@ module LayoutTools =
                         }
     }
 
-    /// The executor over explicit dependencies, `layout_add_block` taking a
-    /// block composed under `profile` when there is one.
+    /// The executor over explicit dependencies. Under a `profile`,
+    /// `layout_add_block` takes a block composed under it, and every edit
+    /// carries the page's metrics and sparklines with their requests.
     let internal answerUnder
         (profile: RegisteredLanguageProfile option)
         (tool: LayoutTool)
@@ -3080,7 +3104,7 @@ module LayoutTools =
                 match pageOf args with
                 | Error e -> return refusal tool e
                 | Ok page ->
-                    match! open' caller page with
+                    match! open' profile.IsSome caller page with
                     | Error e -> return refusal tool e
                     | Ok session ->
                         match profile, tool, arg ComposedArgument args with
@@ -3163,19 +3187,21 @@ module LayoutTools =
     let answer (tool: LayoutTool) (ctx: HttpContext) (argsJson: string) : Async<ToolHelpers.ToolAnswer> =
         answerRequest None tool ctx argsJson
 
-    /// The composed tools with `layout_add_block` taking a block composed
-    /// under `profile`: its declaration, whatever offsets it offers, gains the
-    /// argument, and its executor closes over the profile.
+    /// The composed tools under `profile`: the declaration of
+    /// `layout_add_block`, whatever offsets it offers, gains the composed
+    /// block, and every layout tool's executor closes over the profile, since
+    /// any of them may edit a page holding one.
     let internal composingUnder
         (profile: RegisteredLanguageProfile)
         (tools: (AIToolDefinition * (HttpContext -> string -> Async<ToolHelpers.ToolAnswer>)) list)
         : (AIToolDefinition * (HttpContext -> string -> Async<ToolHelpers.ToolAnswer>)) list =
         tools
         |> List.map (fun (definition, answer) ->
-            if definition.Name = name LayoutTool.AddBlock then
+            match all |> List.tryFind (fun tool -> name tool = definition.Name) with
+            | Some LayoutTool.AddBlock ->
                 takingComposed (composedParameter profile) definition, answerRequest (Some profile) LayoutTool.AddBlock
-            else
-                definition, answer)
+            | Some tool -> definition, answerRequest (Some profile) tool
+            | None -> definition, answer)
 
     /// Register the runtime: the page store and the resolvers, resolved here,
     /// in the registration factory, and the process's proposals.

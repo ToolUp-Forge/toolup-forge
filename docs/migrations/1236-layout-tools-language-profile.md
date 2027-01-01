@@ -3,7 +3,8 @@
 > **Valid as of SDK 0.57.0.** This page records the release it shipped in; it is not rewritten as the API moves.
 
 **Ships in:** ToolUp.Facts.Presentation.Server 0.57.0. Additive and opt-in: a deployment that does not call the new
-verb has the same tool schemas, byte for byte, and refuses a composed block as it did.
+verb has the same tool schemas, byte for byte, refuses a composed block as it did, and edits and previews its pages as
+it did.
 
 **Affected:** a deployment that composes the layout tools ([1167](1167-layout-tools.md)) and registers a language
 profile for its assistant ([1138](1138-a-language-profile-for-the-assistant.md)). Until now the profile shaped the
@@ -52,16 +53,25 @@ come before or after `withComparisonOffsets`.
   request, add it with `request` and save it first.
 - **Words are the model's.** Admit `Markdown`, `Fact` or `LabelValueRow` knowing that the grammar checks their shape and
   not the figures in them.
-- **Only the composed block is judged.** A block built from a request, and every other edit, is checked as before.
+- **Only the composed block is held to the profile.** A block built from a request, and every other edit, is not.
   `layout_set_section` takes no composed block: add a section, then compose into it.
 
-## Two fixes every deployment gets
+## What changes for the metrics and sparklines a page already has
 
-- `layout_set_request` and `layout_set_default` now rebind a `Metric` or `Sparkline` that draws the changed request, as
-  they did a chart or grid. It was left naming a key the page no longer held. A request only a metric's `trend` or
-  `comparisons` names now stays with the page.
-- The preview draws a `Metric` whose request holds one figure and a `Sparkline` whose request holds one series, and shows
-  a note in place of any other.
+Only in a deployment that calls `withLayoutLanguageProfile`, and then for every `Metric` and `Sparkline` of its pages,
+seeded ones included, since a stored page does not say which nodes were composed:
+
+- **They follow their request.** `layout_set_request` and `layout_set_default` rebind one that draws the changed
+  request, as they do a chart or grid. Known limit: when `layout_set_default` changes several requests that one metric
+  names, only the last of them is followed; change those with `layout_set_request`.
+- **Their requests stay with the page.** A request only a metric's `trend` or `comparisons` names is kept, where an edit
+  used to drop it.
+- **An edit can be refused that was accepted.** A kept request joins the read-set check. Where it names a table, metric
+  or subject level the deployment does not declare, every edit of that page but a reset is refused (`undeclared`).
+  Declare it, or take the trend or comparison out of the page, before adopting the profile.
+- **The preview shows them.** A `Metric` is drawn when each request it names resolves to one numeric column and one row,
+  a `Sparkline` when its request resolves to one numeric column. Any other is replaced by a "Not shown" note in every
+  proposal's preview of its page; the stored node is unchanged.
 
 ## Verification
 
@@ -70,4 +80,6 @@ In a running deployment, `layout_add_block`'s schema lists `composed` and names 
 
 ## Rollback
 
-Remove the `withLayoutLanguageProfile` call. Blocks already saved stay on their pages and keep drawing their requests.
+Remove the `withLayoutLanguageProfile` call. Blocks already saved stay on their pages and keep drawing their requests. A
+saved metric or sparkline no longer follows: changing its request leaves it naming one the page does not hold, and the
+next edit drops a request only a trend or comparison names.

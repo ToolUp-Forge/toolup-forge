@@ -3117,13 +3117,16 @@ node and the kind, field or request, and lists the requests the page holds when 
 | `unknown-request` | a request the page does not hold |
 | `arguments` | the argument is not a node, or `request`, `block`, `key` or `title` is given beside it |
 
-The profile judges the composed block only. A block the tool builds from a request, every other edit, and what the page
-already holds are judged as they are without one. A `Metric` shows one figure and a `Sparkline` one series, so the
-preview shows a note in place of one whose request resolves to anything else. Both follow their request when
-`layout_set_request` or `layout_set_default` changes it.
+The profile's grammar judges the composed block only, never a block the tool builds from a request or what the page
+already holds. With the verb composed, every `Metric` and `Sparkline` of a page, seeded ones included, also follows its
+request when `layout_set_request` or `layout_set_default` changes it, and keeps every request it names. A request only a
+metric's `trend` or `comparisons` names therefore joins the read-set check, and refuses the edit when the deployment does
+not declare what it reads. A `Metric` shows one figure and a `Sparkline` one series, so the preview shows a note in place
+of one whose request resolves to anything else.
 
-A deployment that does not call the verb has the same tool schemas, byte for byte, and refuses the argument. Migration
-note: [`docs/migrations/1236-layout-tools-language-profile.md`](../migrations/1236-layout-tools-language-profile.md).
+A deployment that does not call the verb has the same tool schemas, byte for byte, refuses the argument, and edits and
+previews its pages as before: a metric or sparkline stays as the page stores it. Migration note:
+[`docs/migrations/1236-layout-tools-language-profile.md`](../migrations/1236-layout-tools-language-profile.md).
 
 #### A declared page is seeded at start, by the deployment itself (Phase 1456)
 

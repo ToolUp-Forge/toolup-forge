@@ -182,16 +182,20 @@ module PresentationCompose =
     /// `composed` argument, and a block in it is admitted when it passes
     /// `RenderTools.validateComposedBlock` against the presentation requests
     /// the page holds, and refused naming the node, kind or field otherwise.
-    /// A block a tool builds from a request, and every other edit, is judged
-    /// as before. Pass the value `LanguageProfile.register` returned, the one
-    /// the system prompt's `PromptFragment.ofLanguageProfile` takes, so the
-    /// model is told the grammar it is held to. Composes the layout tools
+    /// A block a tool builds from a request, and every other edit, is not held
+    /// to the profile. A page's metrics and sparklines, seeded ones included,
+    /// then follow their request when an edit changes it, keep every request
+    /// they name, and are drawn in the preview. Pass the value
+    /// `LanguageProfile.register` returned, the one the system prompt's
+    /// `PromptFragment.ofLanguageProfile` takes, so the model is told the
+    /// grammar it is held to. Composes the layout tools
     /// first when they are not composed (`withLayoutTools`); where that
     /// composes none (no fact store, or no page store) both are returned
     /// unchanged. A deployment that never calls this has the tool schemas it
-    /// had before, byte for byte, and refuses the argument. **Sets** the
-    /// composed tool's declaration and executor, keeping the comparison
-    /// offsets it offers; a later call replaces the profile.
+    /// had before, byte for byte, refuses the argument, and edits and previews
+    /// a page as before. **Sets** `layout_add_block`'s declaration, keeping
+    /// the comparison offsets it offers, and every layout tool's executor; a
+    /// later call replaces the profile.
     ///
     /// ```fsharp skip=fragment
     /// let app, ai =

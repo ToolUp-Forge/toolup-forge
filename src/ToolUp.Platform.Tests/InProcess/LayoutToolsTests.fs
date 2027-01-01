@@ -242,9 +242,13 @@ let private sidecarOf (requests: Map<string, PageRequest>) =
     | Ok bytes -> bytes
     | Error e -> failtest e
 
-/// A rig over `options` with the page `tree` seeded through the store by a
-/// platform admin.
-let private seededWith (options: PageStoreOptions) (tree: Rig -> Node<unit>) : Rig =
+/// A rig over `options` with the page `tree`, holding `requests`, seeded
+/// through the store by a platform admin.
+let private seededHolding
+    (requests: Map<string, PageRequest>)
+    (options: PageStoreOptions)
+    (tree: Rig -> Node<unit>)
+    : Rig =
     let r = rigWith options
 
     r.Store.Seed(
@@ -253,13 +257,16 @@ let private seededWith (options: PageStoreOptions) (tree: Rig -> Node<unit>) : R
         page,
         {
             PageSeed.Document = Encoding.UTF8.GetBytes(PageLayers.encodeDocument (tree r))
-            Sidecar = Some(sidecarOf seedRequests)
+            Sidecar = Some(sidecarOf requests)
         }
     )
     |> ok "seed"
     |> ignore
 
     r
+
+/// The same over the seed page's own requests.
+let private seededWith = seededHolding seedRequests
 
 /// The page seeded under the default store options.
 let private seeded () : Rig =
@@ -1199,6 +1206,191 @@ let private tabTests =
         }
     ]
 
+// ── A seeded metric and sparkline, with no language profile ────────────
+
+/// The seed page's requests, and one over a table the composition does not
+/// declare.
+let private figureRequests =
+    seedRequests
+    |> Map.add
+        "undeclared"
+        (PageRequest.Presentation(
+            {
+                breakdown with
+                    TableId = "not-declared"
+            },
+            []
+        ))
+
+/// The seed page with a metric and a sparkline beside its charts, the metric's
+/// comparison drawing the request `comparison`.
+let private figureTree (comparison: string) (r: Rig) : Node<unit> =
+    let from (key: string) : Binding<'T> =
+        Binding.Query(key, (fun (o: obj) -> unbox<'T> o), None)
+
+    seedTreeWith
+        (fun r -> [
+            bySite r
+            Fuaran.metric "figure" {
+                Defaults.metric with
+                    Label = TextSource.Literal "Revenue"
+                    Value = from "revenue-by-site"
+                    Trend = Some(from "revenue-30d")
+                    Comparisons = [
+                        {
+                            Label = TextSource.Literal "Plan"
+                            Value = from comparison
+                            Format = CellFormat.None
+                            Polarity = TrendPolarity.HigherIsBetter
+                        }
+                    ]
+            }
+            Fuaran.sparkline "line" {
+                Defaults.sparkline with
+                    Source = from "revenue-by-site"
+            }
+        ])
+        r
+
+let private figurePage (comparison: string) : Rig =
+    seededHolding figureRequests PageStoreOptions.defaults (figureTree comparison)
+
+/// The request keys of the metric's value, trend and comparison, then the
+/// sparkline's; failing when one is not a request binding.
+let private figureKeysOf (tree: Node<unit>) : string list =
+    let key (binding: Binding<'T>) =
+        match binding with
+        | Binding.Query(key, _, _) -> key
+        | other -> failtestf "expected a request binding, got %A" other
+
+    match findNode tree "figure" |> Option.map _.Kind, findNode tree "line" |> Option.map _.Kind with
+    | Some(NodeKind.Metric metric), Some(NodeKind.Sparkline line) -> [
+        key metric.Value
+        yield! metric.Trend |> Option.toList |> List.map key
+        yield! metric.Comparisons |> List.map (fun c -> key c.Value)
+        key line.Source
+      ]
+    | other -> failtestf "expected the seeded metric and sparkline, got %A" other
+
+let private seededFigures (comparison: string) = [ "revenue-by-site"; "revenue-30d"; comparison; "revenue-by-site" ]
+
+let private previewOf (answer: ToolHelpers.ToolAnswer) : Node<unit> =
+    match answer.Parts with
+    | [ BlockPart(node, _) ] ->
+        match JsonDecode.decodeNode node with
+        | Ok tree -> WireTree.reify tree |> Fuaran.UI.NodeMap.mapMsg (fun _ -> ())
+        | Error e -> failtestf "the preview does not decode: %A" e
+    | other -> failtestf "expected one proposed block, got %A (%s)" other answer.Text
+
+let private seededFigureTests =
+    testList "a seeded metric and sparkline, with no language profile" [
+        test "changing a request moves the chart that draws it, and leaves the metric and sparkline as stored" {
+            let r = figurePage "revenue-30d"
+
+            for tool, members in
+                [
+                    LayoutTool.SetRequest, """ "key":"revenue-by-site","period":{"day":"2026-10-02"} """
+                    LayoutTool.SetDefault, """ "period":{"day":"2026-10-03","rangeDays":2} """
+                ] do
+                let before = keyOf (chartOf (folded r "owner").Tree "by-site-chart")
+
+                let args =
+                    if tool = LayoutTool.SetRequest then
+                        members.Replace("revenue-by-site", before)
+                    else
+                        members
+
+                let answer = call r "owner" tool (pageArgs args)
+                expectProposed answer
+
+                Expect.stringContains
+                    (save r "owner" (proposalOf answer) "team").Text
+                    "Saved proposal"
+                    "the edit is saved"
+
+                let after = folded r "owner"
+                Expect.notEqual (keyOf (chartOf after.Tree "by-site-chart")) before "the chart follows its request"
+
+                Expect.equal
+                    (figureKeysOf after.Tree)
+                    (seededFigures "revenue-30d")
+                    "the metric and sparkline are as seeded"
+
+                Expect.isFalse ((requestsOf after).ContainsKey before) "the old request is dropped"
+        }
+
+        test "changing a request only a metric and a sparkline draw is an edit with no ops" {
+            let r =
+                seededHolding figureRequests PageStoreOptions.defaults (fun r ->
+                    match (figureTree "revenue-30d" r).Kind with
+                    | NodeKind.Box spec ->
+                        Fuaran.box "root" {
+                            spec with
+                                Children =
+                                    spec.Children
+                                    |> List.map (fun n ->
+                                        match n.Kind with
+                                        | NodeKind.Box inner when n.Id = "breakdowns" ->
+                                            Fuaran.box n.Id {
+                                                inner with
+                                                    Children =
+                                                        inner.Children |> List.filter (fun c -> c.Id <> "by-site")
+                                            }
+                                        | _ -> n)
+                        }
+                    | other -> failtestf "expected the root box, got %A" other)
+
+            let answer =
+                call
+                    r
+                    "owner"
+                    LayoutTool.SetRequest
+                    (pageArgs """ "key":"revenue-by-site","period":{"day":"2026-10-02"} """)
+
+            Expect.stringContains answer.Text "layout_set_request refused (no-change)" answer.Text
+            Expect.stringContains answer.Text "the edit has no ops" answer.Text
+        }
+
+        test "a request only a metric's trend or comparison names leaves at the next edit, and its read is not checked" {
+            let r = figurePage "undeclared"
+
+            let answer =
+                call r "owner" LayoutTool.RemoveBlock (pageArgs """ "block":"revenue" """)
+
+            expectProposed answer
+
+            Expect.stringContains
+                (save r "owner" (proposalOf answer) "team").Text
+                "Saved proposal"
+                "the edit is accepted though a comparison names a table the composition does not declare"
+
+            let after = folded r "owner"
+
+            Expect.equal
+                (requestsOf after |> Map.toList |> List.map fst)
+                [ "revenue-by-site" ]
+                "the requests of the value, the sparkline and the chart stay"
+
+            Expect.equal (figureKeysOf after.Tree) (seededFigures "undeclared") "the metric and sparkline are as seeded"
+        }
+
+        test "the preview leaves the metric and sparkline as stored, and reads no request for them" {
+            let r = figurePage "revenue-30d"
+
+            let answer =
+                call r "owner" LayoutTool.Retitle (pageArgs """ "block":"by-site","title":"By site" """)
+
+            expectProposed answer
+
+            Expect.equal
+                (figureKeysOf (previewOf answer))
+                (seededFigures "revenue-30d")
+                "neither drawn nor replaced by a note"
+
+            Expect.stringContains answer.Text "2 request(s) drawn" "the two charts'"
+        }
+    ]
+
 // ── A composed block under a language profile ──────────────────────────
 
 let private profileOf (profile: LanguageProfile) : RegisteredLanguageProfile =
@@ -1221,6 +1413,10 @@ let private cardProfile =
 let private composeUnder (profile: RegisteredLanguageProfile option) (r: Rig) (members: string) =
     LayoutTools.answerUnder profile LayoutTool.AddBlock (callerOf r "owner") (pageArgs members)
     |> run
+
+/// A call of `tool` in a deployment registering the cards profile.
+let private callUnder (r: Rig) (tool: LayoutTool) (args: string) =
+    LayoutTools.answerUnder (Some cardProfile) tool (callerOf r "owner") args |> run
 
 /// The arguments composing `node`, and where to place it.
 let private composed (placement: string) (node: string) =
@@ -1259,14 +1455,6 @@ let private expectRefused (cause: string) (named: string list) (answer: ToolHelp
 let private saveAnswer (r: Rig) (answer: ToolHelpers.ToolAnswer) =
     let saved = save r "owner" (proposalOf answer) "team"
     Expect.stringContains saved.Text "Saved proposal" saved.Text
-
-let private previewOf (answer: ToolHelpers.ToolAnswer) : Node<unit> =
-    match answer.Parts with
-    | [ BlockPart(node, _) ] ->
-        match JsonDecode.decodeNode node with
-        | Ok tree -> WireTree.reify tree |> Fuaran.UI.NodeMap.mapMsg (fun _ -> ())
-        | Error e -> failtestf "the preview does not decode: %A" e
-    | other -> failtestf "expected one proposed block, got %A (%s)" other answer.Text
 
 let private nodeOf (tree: Node<unit>) (id: string) : Node<unit> =
     match findNode tree id with
@@ -1516,9 +1704,8 @@ let private composedTests =
             saveAnswer r answer
 
             let changed =
-                call
+                callUnder
                     r
-                    "owner"
                     LayoutTool.SetRequest
                     (pageArgs (sprintf """ "key":"%s","period":{"day":"2026-10-01"} """ figure))
 
@@ -1546,10 +1733,18 @@ let private composedTests =
             |> composeUnder (Some cardProfile) r
             |> saveAnswer r
 
-            call r "owner" LayoutTool.RemoveBlock (pageArgs """ "block":"one" """)
+            callUnder r LayoutTool.RemoveBlock (pageArgs """ "block":"one" """)
             |> saveAnswer r
 
             Expect.isTrue ((requestsOf (folded r "owner")).ContainsKey figure) "the trend's request is held"
+        }
+
+        test "under a profile a seeded metric's comparison is kept, so its undeclared table refuses the edit" {
+            let answer =
+                callUnder (figurePage "undeclared") LayoutTool.RemoveBlock (pageArgs """ "block":"revenue" """)
+
+            Expect.stringContains answer.Text "layout_remove_block refused (undeclared)" answer.Text
+            Expect.stringContains answer.Text "'not-declared'" answer.Text
         }
 
         test "a metric whose request holds several figures previews a note, not a figure" {
@@ -1651,8 +1846,8 @@ let private compositionTests =
                     (sprintf "%A, page store %b: unchanged" factStore pageStore)
         }
 
-        test "the composed executor holds the profile, offsets offered after it included" {
-            let r = seeded ()
+        test "every composed executor holds the profile, offsets offered after it included" {
+            let r = figurePage "revenue-30d"
             let services = ServiceCollection()
             services.AddSingleton<IFactStore>(r.Deps.Store) |> ignore
 
@@ -1677,29 +1872,47 @@ let private compositionTests =
 
             use provider = services.BuildServiceProvider()
 
-            let answered (composition: ServerApp * AIOptions -> ServerApp * AIOptions) =
+            let answered
+                (tool: LayoutTool)
+                (members: string)
+                (composition: ServerApp * AIOptions -> ServerApp * AIOptions)
+                =
                 let _, ai =
                     aiApp FeatureMode.Enabled true
                     |> PresentationCompose.withLayoutTools
                     |> composition
 
                 let _, execute =
-                    ai.AIAnsweringTools
-                    |> List.find (fun (d, _) -> d.Name = LayoutTools.name LayoutTool.AddBlock)
+                    ai.AIAnsweringTools |> List.find (fun (d, _) -> d.Name = LayoutTools.name tool)
 
                 let ctx = Microsoft.AspNetCore.Http.DefaultHttpContext(RequestServices = provider)
                 ScopeResolution.carry ctx teamScope
                 AccessContext.stamp ctx.Items (memberOf "owner")
 
-                execute ctx (pageArgs (composed "" (cardOf [ note; chartNode (drawing "revenue-by-site") ])))
-                |> run
+                execute ctx (pageArgs members) |> run
 
-            answered id |> expectRefused "arguments" [ "'composed' is not an argument" ]
+            let underProfile =
+                PresentationCompose.withLayoutLanguageProfile cardProfile
+                >> PresentationCompose.withComparisonOffsets [ 7 ]
 
-            PresentationCompose.withLayoutLanguageProfile cardProfile
-            >> PresentationCompose.withComparisonOffsets [ 7 ]
-            |> answered
-            |> expectProposed
+            let adding =
+                answered LayoutTool.AddBlock (composed "" (cardOf [ note; chartNode (drawing "revenue-by-site") ]))
+
+            adding id |> expectRefused "arguments" [ "'composed' is not an argument" ]
+
+            adding underProfile |> expectProposed
+
+            let retitling =
+                answered LayoutTool.Retitle """ "block":"by-site","title":"By site" """
+
+            Expect.equal
+                (figureKeysOf (previewOf (retitling id)))
+                (seededFigures "revenue-30d")
+                "without the profile a seeded metric is left as stored"
+
+            match (nodeOf (previewOf (retitling underProfile)) "figure").Kind with
+            | NodeKind.Callout _ -> ()
+            | other -> failtestf "expected the several figures of the seeded metric noted, got %A" other
         }
 
         test "the runtime is registered in a factory over the page store and the resolvers" {
@@ -1729,6 +1942,7 @@ let tests =
         gateTests
         editTests
         tabTests
+        seededFigureTests
         composedTests
         compositionTests
     ]
