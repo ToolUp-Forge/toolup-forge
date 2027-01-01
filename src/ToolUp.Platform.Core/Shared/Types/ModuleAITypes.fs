@@ -430,6 +430,28 @@ module AIToolEffects =
                 | _ -> None)
             |> Set.ofList
 
+    /// Whether the tool's result can carry a figure, read from its declared
+    /// effects. True for a tool that reads facts or content, computes, or
+    /// answers from outside the deployment (`Egress`, `External`, `Spend`),
+    /// and for an undeclared tool, which has not said. False for a tool that
+    /// declares none of these: no effects at all, or only `WriteState` and
+    /// `EmitsActions`. The answer is as good as the declaration: nothing
+    /// refuses a read the body makes without declaring it.
+    let mayCarryFigure (def: AIToolDefinition) : bool =
+        match declaredOf def with
+        | UndeclaredEffects -> true
+        | DeclaredEffects effects ->
+            effects
+            |> Set.exists (function
+                | ReadFacts
+                | ComputeFacts
+                | ReadContent
+                | Egress _
+                | Spend _
+                | External _ -> true
+                | WriteState _
+                | EmitsActions -> false)
+
 // ─── Rich (recursive) tool parameter schemas ─────────
 //
 // A tool parameter was flat: one type NAME, one description. Anything
