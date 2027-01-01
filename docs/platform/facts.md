@@ -471,8 +471,10 @@ replica wrote is in every answer to a query that starts five seconds or more
 after the write landed, and a run of queries longer than that lists once per
 five seconds. Until then the answer is the scope as it stood when it was
 listed. A deployment that needs each replica's point reads to see another's
-write at once composes `FactIndexOptions.disabled`, or the
-[PostgreSQL store](#the-indexed-store-toolupfactstorespostgres-phase-888).
+write at once composes the
+[PostgreSQL store](#the-indexed-store-toolupfactstorespostgres-phase-888), or
+`FactIndexOptions.disabled`, under which every point read downloads the whole
+scope.
 
 The kept listings name at most 100,000 facts between them, over every scope
 (about 90 MB), oldest out first; a larger scope is listed by every query. A
