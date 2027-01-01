@@ -159,18 +159,10 @@ let private row (region: string) (weekOffset: float) (spend: float) (sales: floa
     ]
 }
 
-/// Seed one vintage of `datasetId` under `scope` (a new version per call)
-/// and return its ref. `salt` varies the content so each vintage is real.
-let private seedVintage (store: IDatasetStore) (scope: string) (datasetId: string) (salt: float) = async {
-    let rows = [
-        row "north" 0.0 (100.0 + salt) (1000.0 + salt)
-        row "north" 1.0 (120.0 + salt) (1100.0 + salt)
-        row "south" 0.0 (80.0 + salt) (900.0 + salt)
-    ]
-
-    let! created = store.Create(scope, datasetId, panelSchema, rows, "u1", Map.empty, Versioned)
-
-    match created with
+/// Store `rows` as the next version of `datasetId` under `scope` and return
+/// its ref.
+let private seedRows (store: IDatasetStore) (scope: string) (datasetId: string) (rows: DatasetRow list) = async {
+    match! store.Create(scope, datasetId, panelSchema, rows, "u1", Map.empty, Versioned) with
     | Ok v ->
         return
             ({
@@ -181,6 +173,15 @@ let private seedVintage (store: IDatasetStore) (scope: string) (datasetId: strin
             : DatasetVersionRef)
     | Error e -> return failwithf "seed failed: %s" (DatasetError.describe e)
 }
+
+/// Seed one vintage of `datasetId` under `scope` (a new version per call)
+/// and return its ref. `salt` varies the content so each vintage is real.
+let private seedVintage (store: IDatasetStore) (scope: string) (datasetId: string) (salt: float) =
+    seedRows store scope datasetId [
+        row "north" 0.0 (100.0 + salt) (1000.0 + salt)
+        row "north" 1.0 (120.0 + salt) (1100.0 + salt)
+        row "south" 0.0 (80.0 + salt) (900.0 + salt)
+    ]
 
 /// Fit the reference provider with `seed` against `vintage` and register the
 /// outcome — a governed artifact born `Fitted` whose composite key varies
@@ -238,22 +239,10 @@ let private evaluateOk (stack: Stack) (scope: string) (keyHash: string) (holdout
 /// Seed one vintage of `rowCount` observations on a single panel unit —
 /// enough of an observation axis for a rolling-origin family to advance
 /// through (phase 652).
-let private seedWideVintage (store: IDatasetStore) (scope: string) (datasetId: string) (rowCount: int) = async {
-    let rows =
-        [ 0 .. rowCount - 1 ]
-        |> List.map (fun i -> row "north" (float i) (100.0 + float i) (1000.0 + float i))
-
-    match! store.Create(scope, datasetId, panelSchema, rows, "u1", Map.empty, Versioned) with
-    | Ok v ->
-        return
-            ({
-                ScopeId = scope
-                DatasetId = datasetId
-                Version = v.Version
-            }
-            : DatasetVersionRef)
-    | Error e -> return failwithf "seed failed: %s" (DatasetError.describe e)
-}
+let private seedWideVintage (store: IDatasetStore) (scope: string) (datasetId: string) (rowCount: int) =
+    [ 0 .. rowCount - 1 ]
+    |> List.map (fun i -> row "north" (float i) (100.0 + float i) (1000.0 + float i))
+    |> seedRows store scope datasetId
 
 /// Evaluate under an explicitly declared plan (phase 652), returning the raw
 /// `Result` so a refusal can be asserted on.
@@ -762,6 +751,54 @@ let tests =
             Expect.equal evaluated.[0].CompositeKeyHash artifact.CompositeKey.Hash "audit names the artifact"
             Expect.equal evaluated.[0].HoldoutVersion (DatasetVersionRef.key holdout) "audit names the holdout"
             Expect.equal evaluated.[0].MetricCount (Map.count run.Metrics) "audit carries cardinality only"
+        }
+
+        testCaseAsync "an evaluation's predictions dataset is told apart from the datasets a person stored"
+        <| async {
+            let stack = freshStack ()
+            let! training = seedVintage stack.Datasets "team-1" "training" 0.0
+            let! holdout = seedVintage stack.Datasets "team-1" "holdout" 5.0
+            let! artifact = fitAndRegister stack "team-1" 1L training
+
+            let! run = evaluateOk stack "team-1" artifact.CompositeKey.Hash holdout
+
+            Expect.isTrue
+                (EvaluationRun.isPredictionsDataset run.Predictions.DatasetId)
+                "the predictions are identified"
+
+            Expect.isFalse (EvaluationRun.isPredictionsDataset holdout.DatasetId) "the holdout is not"
+            Expect.isFalse (EvaluationRun.isPredictionsDataset training.DatasetId) "the training dataset is not"
+
+            Expect.equal
+                (EvaluationRun.predictionsDatasetId artifact.CompositeKey.Hash holdout)
+                run.Predictions.DatasetId
+                "the public name is the id the runner stored under"
+
+            // The literal form: datasets stored by every earlier release carry it.
+            Expect.equal run.Predictions.DatasetId ("_eval-" + run.RunId.Substring(0, 16)) "the stored id is unchanged"
+        }
+
+        test "a predictions dataset is identified by the whole id, never by its prefix alone" {
+            Expect.isTrue
+                (EvaluationRun.isPredictionsDataset "_eval-0123456789abcdef")
+                "an id an earlier release stored"
+
+            for other in
+                [
+                    ""
+                    "_eval-"
+                    "_eval-notes"
+                    "_eval-0123456789abcde"
+                    "_eval-0123456789abcdef0"
+                    "_eval-0123456789ABCDEF"
+                    "_eval-0123456789abcdeg"
+                    "_EVAL-0123456789abcdef"
+                    "my_eval-0123456789abcdef"
+                    "0123456789abcdef"
+                ] do
+                Expect.isFalse
+                    (EvaluationRun.isPredictionsDataset other)
+                    $"'{other}' is not an evaluation's predictions"
         }
 
         // ── Phase 641 — the runner path, end to end, for a resolving provider ──

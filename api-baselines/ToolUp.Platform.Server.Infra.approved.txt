@@ -1349,7 +1349,9 @@ ToolUp.Platform.Infra.EvaluationRun.ScopeId : System.String { get }
 ToolUp.Platform.Infra.EvaluationRunModule (class)
 ToolUp.Platform.Infra.EvaluationRunModule.canonical(System.String, ToolUp.Platform.Infra.DatasetVersionRef) : System.String
 ToolUp.Platform.Infra.EvaluationRunModule.id(System.String, ToolUp.Platform.Infra.DatasetVersionRef) : System.String
+ToolUp.Platform.Infra.EvaluationRunModule.isPredictionsDataset(System.String) : System.Boolean
 ToolUp.Platform.Infra.EvaluationRunModule.plan(ToolUp.Platform.Infra.EvaluationRun) : ToolUp.Platform.Infra.EvaluationPlan
+ToolUp.Platform.Infra.EvaluationRunModule.predictionsDatasetId(System.String, ToolUp.Platform.Infra.DatasetVersionRef) : System.String
 ToolUp.Platform.Infra.EvaluationRunModule.toRunRecord(ToolUp.Platform.ResolvedScope, ToolUp.Platform.Infra.EvaluationRun) : Microsoft.FSharp.Core.FSharpResult`2[ToolUp.Platform.RunRecord, System.String]
 ToolUp.Platform.Infra.ExecutionProfileGate (class)
 ToolUp.Platform.Infra.ExecutionProfileGate.check(ToolUp.Platform.Infra.IExternalComputeDispatcher, ToolUp.Platform.ExternalWorkSpec) : Microsoft.FSharp.Core.FSharpResult`2[Microsoft.FSharp.Core.Unit, ToolUp.Platform.ExternalComputeError]
