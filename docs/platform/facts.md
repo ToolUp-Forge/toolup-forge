@@ -2403,10 +2403,16 @@ record the reference names again, and compares the stated number with it.
 - **A withheld record admits nothing.** A record the reader may not see resolves nothing: no figure is verified by it
   and no rendering of it enters the turn. A record in another scope, an id that does not resolve, and a composition
   with no modelled fact store resolve nothing either.
-- **What is not checked.** A modelled figure verifies at any run mode: `frozen`, `extendedPreview`, `refitPreview`
-  and `promoted` are all admitted, and the grounding gate admits them the same way. The tools print the run mode
-  beside the value. The gate verifies values, not attributions, so a modelled figure stated as an observation still
-  verifies.
+- **Run modes are admitted per surface.** `promoted` and `frozen` are approved outputs; `extendedPreview` and
+  `refitPreview` are previews. By default (`ModelledRunModePolicy.defaults`), the chat answer gate admits previews and
+  records the record's run mode on the verdict (`AdmissionClass.ModelledReference(reference, runMode)`), which the chat
+  surface displays via `ModelledPreviewBadge` (`ToolUp.AI.Client`) when the figure is a preview; a published narrative
+  admits approved outputs only and refuses a preview under `GroundingOffenceReason.UnapprovedModelledRunMode`. A
+  composition overrides either surface with `FactsCompose.withModelledRunModes` (or `narrativeRunModes` /
+  `assistantRunModes` on the profile's `modelledFacts` node): declaring `ApprovedOnly` for the assistant causes preview
+  `mfact:` references to resolve nothing, so they do not verify.
+- **What is not checked.** The chat gate verifies values, not attributions, so a modelled figure stated as an
+  observation still verifies.
 
 ## Composition
 

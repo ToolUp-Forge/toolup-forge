@@ -394,7 +394,8 @@ recorded on its verdict (`VerifiedNumber.AdmittedBy`):
 | `NotAQuantity form` | `not-a-quantity:<form>` | It is part of a calendar date (`date`) or a time of day (`time`); a year a temporal word introduces with no noun after it (`year`, "in 2025"); part of a period label (`period`, "week 46", "Q3 2026"), calendar or fiscal ("FY2027", "fiscal period 3", "Q3 FY27"); an ordinal (`ordinal`, "2nd"); a list item's marker (`list-marker`); or a heading's or section's number (`section-number`). The same digits counting a noun ("2025 units") are a figure. |
 | `GroundedValue` | `grounded-value` | It is a Fact in scope's value at the precision the number states. |
 | `DerivedTotal` | `derived-total` | It is a total a fact tool computed from Facts all in scope, for a metric declared `Additive`, within the declared tolerance. |
-| `CitableReference reference` | `citable-reference` | It is the value of a reference a tool returned in the turn (written `<kind>:<id>`) that resolved current through the `ICitableReferenceKind` the deployment registered: the registry and the terms the narrative grounding gate uses. A `knowledge:` passage names a document, never a figure. |
+| `CitableReference reference` | `citable-reference` | It is the value of a non-modelled reference a tool returned in the turn (written `<kind>:<id>`) that resolved current through the `ICitableReferenceKind` the deployment registered: the registry and the terms the narrative grounding gate uses. A `knowledge:` passage names a document, never a figure. |
+| `ModelledReference(reference, runMode)` | `modelled-reference:<runMode>` | It is the value of a published model output (`mfact:<id>`) a tool returned in the turn that resolved current under the assistant surface's admitted run modes (`ModelledRunModePolicy.AssistantRunModes`, `IncludingPreviews` by default), carrying the record's wire run-mode code (`promoted`, `frozen`, `extendedPreview` or `refitPreview`). |
 | `DeclaredComparison kind` | `comparison:<kind>` | It is a difference, a percentage change, a ratio or a share the gate re-derives from two Facts in scope with the same metric, or from a Fact and an additive total it is an input of; or a ratio of two Facts of different metrics (revenue over orders, an average order value), stated as a plain number. It must agree within half a unit in the number's last stated place (`NumericFidelity.comparisonTolerance`). A percentage is compared only with a percentage change or a share. A percentage change of one subject over two periods the turn orders (`AnswerTurn.PeriodStarts`, read off a fact tool's result) is over the earlier period alone; between subjects, or where the order is unknown, it is re-derived both ways. An unsigned percentage ("fell 20%") states a change's magnitude; a signed one agrees only in its own direction. |
 | `InstructionEcho` | `instruction-echo` | It is a whole number the user's message states, counting the same noun ("the top 3 categories" when asked for the top three categories). |
 | `ToolResultCount` | `tool-result-count` | It is a whole number a fact tool's result in the turn states, counting the same noun: "the chart shows 7 points" when the drawing tool's result says it read 7 point(s). |
@@ -410,7 +411,8 @@ having typed it does not admit it.
 separates grounded Facts and re-derived calculations from prose figures quoted out of uploaded document or note
 citations; `NumberVerificationClass.tryOfAdmission` and `NumberVerificationClass.tryOfVerifiedNumber` return `None` for
 non-quantity tokens and echo/structural counts (and legacy verified tokens without `AdmittedBy`). `AnswerVerification`
-exposes `documentAttributed`, `hasDocumentAttributed`, and `documentAttributedChunkIds`.
+exposes `documentAttributed`, `hasDocumentAttributed`, `documentAttributedChunkIds`, `isPreviewModelRunMode`,
+`previewModelled`, `hasPreviewModelled`, and `previewModelledRunModes`.
 
 For regulated quantitative deployments that forbid even validly cited `Document` or `Note` prose numerals unless backed
 by a `Fact`, compose `StrictFactOnlyVerifier`:
@@ -422,7 +424,9 @@ app |> AICompose.withAnswerVerifier AnswerGateStrict (AnswerVerifier.StrictFactO
 Under `StrictFactOnlyVerifier` (recorded as `Mode = "StrictFactOnly"`), `DocumentCitation` is disabled while all
 existing Fact, derived-total, comparison, reference, count, and non-quantity classes continue to apply. In
 `ToolUp.AI.Client`, `AnswerProvenanceBadge.tryOfVerification` derives the amber document-attributed badge model
-rendered in `AIAssistantUI` (*"From document citation — not a verified Fact"*).
+rendered in `AIAssistantUI` (*"From document citation — not a verified Fact"*), and
+`ModelledPreviewBadge.tryOfVerification` derives the amber preview-model-output badge naming the preview run mode(s)
+when an answer states verified `extendedPreview` or `refitPreview` figures.
 
 The class is recorded in three places: on the verdict the stored message carries (`VerifiedNumber.AdmittedBy`), on the
 `AnswerVerified` stream event, and on the audit row's token (`AnswerVerificationTokenAudit.AdmittedBy`, the label

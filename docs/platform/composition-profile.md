@@ -9,7 +9,7 @@ layers, companion slots and settings forge composes, registered as found on forg
 
 ## Which profile version this release satisfies
 
-**This release of forge satisfies `server-app-host` 8.26**, the version in `spec/composition-profile.md`, its
+**This release of forge satisfies `server-app-host` 8.27**, the version in `spec/composition-profile.md`, its
 registry and its fixture manifest. The profile is versioned with the surface it describes, so the version a forge
 release satisfies is the one in that release's own `spec/` folder. Pin a profile version, not a forge commit; a
 profile version moves only when its vocabulary does (§P1 of the profile).
@@ -520,6 +520,16 @@ keeps its bytes, its verdict, its demands, and its meaning. The migration note i
 `TOOLUP_SMTP_RECIPIENTS` is `to`, the default, or `bcc`, read into `SmtpSettings.RecipientLine`. No composition changes.
 The migration note is
 [`docs/migrations/1820-the-smtp-sink-addresses-a-runs-recipients-in-to-or-in-bcc.md`](../migrations/1820-the-smtp-sink-addresses-a-runs-recipients-in-to-or-in-bcc.md).
+
+8.27 lets a `modelledFacts` node declare which run modes of a published model output each surface admits as a verified
+figure (§P2.38, §P3.27): `narrativeRunModes` (default `approvedOnly`) and `assistantRunModes` (default
+`includingPreviews`), reducing to `FactsCompose.withModelledRunModes` over `ModelledRunModePolicy`. `promoted` and
+`frozen` are approved outputs; `extendedPreview` and `refitPreview` are previews, refused on published narratives under
+`GroundingOffenceReason.UnapprovedModelledRunMode` unless `narrativeRunModes` is `includingPreviews`, and verified in
+chat under `AdmissionClass.ModelledReference` with `ModelledPreviewBadge` showing preview run modes unless
+`assistantRunModes` is `approvedOnly`. It is additive on the profile: every 8.26 composition keeps its bytes and its
+verdict under the defaults. The migration note is
+[`docs/migrations/1567-modelled-run-mode-per-surface.md`](../migrations/1567-modelled-run-mode-per-surface.md).
 
 ## How the check works
 
