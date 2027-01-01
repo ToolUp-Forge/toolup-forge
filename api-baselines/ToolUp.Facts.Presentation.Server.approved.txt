@@ -314,6 +314,7 @@ ToolUp.Facts.Presentation.PipelineAnsweringTool.tool : System.Tuple`2[ToolUp.Pla
 ToolUp.Facts.Presentation.PresentationCompose (class)
 ToolUp.Facts.Presentation.PresentationCompose.withComparisonOffsets(Microsoft.FSharp.Collections.FSharpList`1[System.Int32], ToolUp.Platform.Compose.ServerApp, ToolUp.AI.AICompose+AIOptions) : System.Tuple`2[ToolUp.Platform.Compose.ServerApp, ToolUp.AI.AICompose+AIOptions]
 ToolUp.Facts.Presentation.PresentationCompose.withDerivedAssertions(ToolUp.Platform.Compose.ServerApp, ToolUp.AI.AICompose+AIOptions) : System.Tuple`2[ToolUp.Platform.Compose.ServerApp, ToolUp.AI.AICompose+AIOptions]
+ToolUp.Facts.Presentation.PresentationCompose.withLayoutLanguageProfile(ToolUp.AI.RegisteredLanguageProfile, ToolUp.Platform.Compose.ServerApp, ToolUp.AI.AICompose+AIOptions) : System.Tuple`2[ToolUp.Platform.Compose.ServerApp, ToolUp.AI.AICompose+AIOptions]
 ToolUp.Facts.Presentation.PresentationCompose.withLayoutTools(ToolUp.Platform.Compose.ServerApp, ToolUp.AI.AICompose+AIOptions) : System.Tuple`2[ToolUp.Platform.Compose.ServerApp, ToolUp.AI.AICompose+AIOptions]
 ToolUp.Facts.Presentation.PresentationCompose.withPageRequests(ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp
 ToolUp.Facts.Presentation.PresentationCompose.withPipelineTool(ToolUp.Platform.Compose.ServerApp, ToolUp.AI.AICompose+AIOptions) : System.Tuple`2[ToolUp.Platform.Compose.ServerApp, ToolUp.AI.AICompose+AIOptions]

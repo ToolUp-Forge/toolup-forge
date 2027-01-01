@@ -3093,6 +3093,41 @@ Both run under the surface requirement the composition declares for their paths,
 when it declares none. The envelopes, the refusal codes and how a host builds its stored view from them:
 [`docs/migrations/1201-stored-page-routes.md`](../migrations/1201-stored-page-routes.md).
 
+#### A block the assistant composes: the layout tools under a language profile (Phase 1236)
+
+`layout_add_block` adds a chart or table it builds from a request. `PresentationCompose.withLayoutLanguageProfile profile`
+lets it also take a block the model composed: one Fuaran-UI node in the `composed` argument, such as a summary card with
+a note and a chart. Pass the value `LanguageProfile.register` returned, the same one whose fragment the system prompt
+carries, so the model is told the grammar it is held to.
+
+A composed block is admitted when it passes `RenderTools.validateComposedBlock` under the profile:
+
+- every kind, field and node property is one the profile admits;
+- a `Chart`'s, `DataGrid`'s or `Sparkline`'s `source`, and a `Metric`'s `value`, `trend` and `comparisons`, each name a
+  presentation request the page holds, by its full key. Rows and figures are never written inline. A pipeline request is
+  not one a composed block can name.
+
+Then it meets the checks every layout edit meets, and is proposed, previewed and saved the same way. A refusal names the
+node and the kind, field or request, and lists the requests the page holds when one is unknown:
+
+| Cause in the refusal | When |
+|---|---|
+| `grammar` | a kind, field or property outside the profile, a block the language's decoder or validator refuses, or findings of several causes |
+| `inline-rows` | a row or figure that names no request |
+| `unknown-request` | a request the page does not hold |
+| `arguments` | the argument is not a node, or `request`, `block`, `key` or `title` is given beside it |
+
+The profile's grammar judges the composed block only, never a block the tool builds from a request or what the page
+already holds. With the verb composed, every `Metric` and `Sparkline` of a page, seeded ones included, also follows its
+request when `layout_set_request` or `layout_set_default` changes it, and keeps every request it names. A request only a
+metric's `trend` or `comparisons` names therefore joins the read-set check, and refuses the edit when the deployment does
+not declare what it reads. A `Metric` shows one figure and a `Sparkline` one series, so the preview shows a note in place
+of one whose request resolves to anything else.
+
+A deployment that does not call the verb has the same tool schemas, byte for byte, refuses the argument, and edits and
+previews its pages as before: a metric or sparkline stays as the page stores it. Migration note:
+[`docs/migrations/1236-layout-tools-language-profile.md`](../migrations/1236-layout-tools-language-profile.md).
+
 #### A declared page is seeded at start, by the deployment itself (Phase 1456)
 
 `PageDocumentStoreCompose.withPageSeeds` takes each page a deployment ships with the function returning its compiled

@@ -6,6 +6,7 @@ namespace ToolUp.Facts.Presentation
 open ToolUp.Platform
 open ToolUp.Platform.VectorKnowledgeTypes
 open ToolUp.Facts
+open ToolUp.AI
 open ToolUp.AI.AICompose
 open ToolUp.Platform.Compose
 
@@ -176,6 +177,51 @@ module PresentationCompose =
 
             withRuntime, AIOptions.withAIAnsweringTools LayoutTools.tools ai
 
+    /// Let `layout_add_block` take a block the model composed, held to the
+    /// deployment's registered language `profile`: the tool gains the
+    /// `composed` argument, and a block in it is admitted when it passes
+    /// `RenderTools.validateComposedBlock` against the presentation requests
+    /// the page holds, and refused naming the node, kind or field otherwise.
+    /// A block a tool builds from a request, and every other edit, is not held
+    /// to the profile. A page's metrics and sparklines, seeded ones included,
+    /// then follow their request when an edit changes it, keep every request
+    /// they name, and are drawn in the preview. Pass the value
+    /// `LanguageProfile.register` returned, the one the system prompt's
+    /// `PromptFragment.ofLanguageProfile` takes, so the model is told the
+    /// grammar it is held to. Composes the layout tools
+    /// first when they are not composed (`withLayoutTools`); where that
+    /// composes none (no fact store, or no page store) both are returned
+    /// unchanged. A deployment that never calls this has the tool schemas it
+    /// had before, byte for byte, refuses the argument, and edits and previews
+    /// a page as before. **Sets** `layout_add_block`'s declaration, keeping
+    /// the comparison offsets it offers, and every layout tool's executor; a
+    /// later call replaces the profile.
+    ///
+    /// ```fsharp skip=fragment
+    /// let app, ai =
+    ///     (app, AIOptions.create factory providerProfile)
+    ///     |> PresentationCompose.withLayoutTools
+    ///     |> PresentationCompose.withLayoutLanguageProfile profile
+    /// app |> AICompose.withAI ai
+    /// ```
+    let withLayoutLanguageProfile
+        (profile: RegisteredLanguageProfile)
+        (app: ServerApp, ai: AIOptions)
+        : ServerApp * AIOptions =
+        let withTools, composed = withLayoutTools (app, ai)
+
+        if
+            composed.AIAnsweringTools
+            |> List.exists (fun (definition, _) -> definition.Name = LayoutTools.name LayoutTool.AddBlock)
+        then
+            withTools,
+            {
+                composed with
+                    AIAnsweringTools = LayoutTools.composingUnder profile composed.AIAnsweringTools
+            }
+        else
+            withTools, composed
+
     /// Let `evaluate_pipeline` assert a result column as facts of a registered
     /// derived metric: the tool gains the `assert` argument, and the write it
     /// may make into the fact store is declared beside its read. Composes the
@@ -216,7 +262,7 @@ module PresentationCompose =
     /// per offset (7 is the same day last week, 364 the same weekday last
     /// year). Composes the render tools first when they are not composed
     /// (`withRenderTools`); call it after `withLayoutTools` for the layout
-    /// tools to take it. Only under `FeatureMode.Enabled`; under
+    /// tools to take it, before or after `withLayoutLanguageProfile`. Only under `FeatureMode.Enabled`; under
     /// `FeatureMode.Disabled` both are returned unchanged. A deployment that
     /// never calls this has the tool schemas it had before, byte for byte.
     /// The offering shapes what the model is told only: a stored request, a
@@ -245,7 +291,7 @@ module PresentationCompose =
                 else
                     LayoutTools.all
                     |> List.tryFind (fun tool -> LayoutTools.name tool = definition.Name)
-                    |> Option.map (LayoutTools.definitionOffering offsets)
+                    |> Option.map (fun tool -> LayoutTools.reoffering offsets tool definition)
 
             withTools,
             {
