@@ -753,7 +753,8 @@ module PresentationRequest =
 /// The builders' rule holds: a gap is never drawn as a number. A point the
 /// read withheld, or one with no single number, leaves its cell empty and
 /// is named, with its reason, in a note after the table. The note names a
-/// subject and a metric, never a day, a count or a value.
+/// subject and a metric, never a day, a count or a value. It is prose to the
+/// gate, so a subject whose name holds a number is said to be one, not named.
 ///
 /// What the gate would refuse is refused here first, by name and before
 /// any read: annotations, which would be notes, and a date in a note is a
@@ -847,8 +848,45 @@ module PresentationNarrative =
             yield! notes
         ]
 
+    /// The words the grounding gate reads as numbers in English prose. Its own
+    /// list (`GroundingGrammar.englishNumberWords`) is the server's, which
+    /// this package does not reference.
+    let private numberWords =
+        [
+            "zero one two three four five six seven eight nine ten eleven twelve"
+            "thirteen fourteen fifteen sixteen seventeen eighteen nineteen"
+            "twenty thirty forty fifty sixty seventy eighty ninety"
+            "hundred hundreds thousand thousands million millions billion billions trillion"
+            "dozen dozens percent twice double doubled triple tripled quadrupled halved"
+        ]
+        |> List.collect (fun line -> line.Split([| ' ' |]) |> List.ofArray)
+        |> Set.ofList
+
+    /// Does `name` hold a number, in digits or in words, as the gate reads
+    /// prose?
+    let private holdsNumber (name: string) : bool =
+        let words =
+            name.ToLowerInvariant()
+            |> String.map (fun c -> if Char.IsLetter c then c else ' ')
+
+        name |> Seq.exists Char.IsNumber
+        || words.Split([| ' ' |])
+           |> Array.exists (fun word -> Set.contains word numberWords)
+
+    /// The note saying `column` of the subject labelled `label` is not shown,
+    /// and why; `where` qualifies "not shown".
+    let private note (where: string) (label: string) (column: string) (why: string) : NarrativeElement =
+        let subject =
+            if holdsNumber label then
+                "a subject whose name holds a number"
+            else
+                label
+
+        NarrativeElement.Paragraph [ InlineSpan.Text(sprintf "Not shown%s: %s, %s, %s." where subject column why) ]
+
     /// A subject table: `tableOf` with a note per point not drawn, naming
-    /// its subject, its column and why.
+    /// its subject, its column and why; points whose notes read alike share
+    /// one.
     let private subjectTable
         (request: PresentationRequest)
         (headers: string list)
@@ -859,13 +897,9 @@ module PresentationNarrative =
             List.zip (List.tail headers) cells
             |> List.choose (fun (header, c) ->
                 match c with
-                | Error why ->
-                    Some(
-                        NarrativeElement.Paragraph [
-                            InlineSpan.Text(sprintf "Not shown: %s, %s, %s." subject header why)
-                        ]
-                    )
+                | Error why -> Some(note "" subject header why)
                 | Ok _ -> None))
+        |> List.distinct
         |> tableOf request headers rows
 
     /// Why `request` draws nothing in a grounded narrative whatever its
@@ -939,7 +973,8 @@ module PresentationNarrative =
                 match request.Kind with
                 | PresentationKind.Trend ->
                     // A row per day the period holds a fact for, a column per
-                    // subject. A note names a subject, never a day.
+                    // subject drawn on any of them. A note names a subject,
+                    // never a day.
                     let metric = request.Metrics.Head
                     let from, until = PresentationRequest.range request
 
@@ -950,34 +985,36 @@ module PresentationNarrative =
                     let days =
                         points |> List.map (fun p -> dayOf p.PeriodFrom) |> List.distinct |> List.sort
 
-                    let order = subjects points
                     let known = labels points
+
+                    let pointsByDay = days |> List.map (fun d -> pointsOn d first)
+
+                    let columns =
+                        subjects points
+                        |> List.map (fun s ->
+                            labelOf known s, pointsByDay |> List.map (fun onDay -> at "no fact" metric first onDay s))
+
+                    let drawn, undrawn =
+                        columns |> List.partition (fun (_, cells) -> cells |> List.exists Result.isOk)
 
                     let rows =
                         days
-                        |> List.map (fun d ->
-                            PresentationDay.iso d, order |> List.map (at "no fact" metric first (pointsOn d first)))
+                        |> List.mapi (fun i d -> PresentationDay.iso d, drawn |> List.map (fun (_, cells) -> cells[i]))
 
-                    let notes =
-                        rows
-                        |> List.collect (fun (_, cells) ->
-                            List.zip order cells
-                            |> List.choose (fun (s, c) ->
-                                match c with
-                                | Error why -> Some(s, why)
+                    let notesOf where columns =
+                        columns
+                        |> List.collect (fun (label, cells) ->
+                            cells
+                            |> List.choose (function
+                                | Error why -> Some(note where label metric why)
                                 | Ok _ -> None))
-                        |> List.distinct
-                        |> List.map (fun (s, why) ->
-                            NarrativeElement.Paragraph [
-                                InlineSpan.Text(
-                                    sprintf "Not shown on some days: %s, %s, %s." (labelOf known s) metric why
-                                )
-                            ])
+
+                    let notes = notesOf " on some days" drawn @ notesOf "" undrawn |> List.distinct
 
                     if List.isEmpty days then
                         Error "the period holds no fact to draw"
                     else
-                        Ok(tableOf request ("day" :: List.map (labelOf known) order) rows notes)
+                        Ok(tableOf request ("day" :: List.map fst drawn) rows notes)
                 | _ when onDay |> List.forall List.isEmpty -> Error "the period's last day holds no fact to draw"
                 | PresentationKind.Breakdown ->
                     // Largest first; a point with no published number last.
