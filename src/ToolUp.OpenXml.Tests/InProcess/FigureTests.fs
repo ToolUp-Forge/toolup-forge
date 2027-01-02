@@ -131,10 +131,8 @@ let private docPrAttribute (name: string) (drawing: XElement) : string option =
 
 let private emit (blocks: Block list) : byte[] = Emit.toBytes (DocModel.ofBlocks blocks)
 
-/// The main document part's XML bytes. Package-level byte equality is
-/// deliberately NOT the assertion: OPC ZIP entries carry a wall-clock
-/// timestamp, so two emits differ in the container regardless of what
-/// they contain. The parts are where the figure lives.
+/// The main document part's XML bytes. The parts are where the figure
+/// lives; `DeterministicPackageTests` covers the package's own bytes.
 let private mainPartBytes (bytes: byte[]) : byte[] =
     withPackage bytes (fun main ->
         use stream = main.GetStream()

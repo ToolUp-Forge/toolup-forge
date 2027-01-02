@@ -166,6 +166,30 @@ The `Emit.toBytes` signature is unchanged (it delegates to `toBytesWith []`);
 `toStreamWith` is the streaming twin. `Package.attachCustomParts` /
 `Package.readCustomParts` expose the OPC-level plumbing for lower-level consumers.
 
+## The same document gives the same bytes
+
+Every `Emit` entry point writes the same package bytes each time it is given the same
+model and the same custom parts, so an export can be compared, cached or signed by its
+digest. There is no clock, seed or flag to pass. Three things make it hold:
+
+- **Relationship ids follow from the document.** The main part is `rTuMain`; the styles,
+  numbering and comments parts are `rTuStyles`, `rTuNumbering` and `rTuComments`; a figure's
+  parts are `rTuFigImg1`, `rTuFigSvg1` and `rTuFigFbk1`, numbered in document order; a custom
+  part is `rTuPart1` and up, in the order the parts are given.
+- **Every zip entry carries one fixed time**, 1 January 1980, the earliest the format holds.
+- **Entries are in name order**, under one compression level.
+
+`Package.normalise` is the function that applies the last two, and it is public for a
+caller that edits a package after it is written. Opening a written package to add a picture
+or a part of your own makes the packaging library write the current time again. Dispose the
+document, pass its bytes to `Package.normalise`, and the result depends only on the names and
+content of the entries. Give each part you add a relationship id of your own: the function
+renames nothing, and a part added without an id gets a random one.
+
+The promise holds within one .NET version and operating system. The compressor and some of
+the zip header belong to the runtime, so the same document written on two of them can differ
+in bytes while holding the same parts.
+
 ## Figures — raster images and native SVG
 
 A `Figure` block embeds a picture. Emission lowers it to a paragraph carrying an
@@ -194,11 +218,9 @@ Three properties are worth knowing before you build on it:
   — and this package carries no rendering engine and no native dependency (GP 13).
   `Figures.svgWith (Some rasterizer) svgText size` runs the seam; a rasteriser that
   fails costs the figure its fallback, never the figure.
-- **The emit is deterministic.** Figure relationship ids are assigned explicitly
-  (`rTuFigImg1` / `rTuFigSvg1` / `rTuFigFbk1`), not left to the SDK's random
-  generator, so two emits of the same model produce byte-identical document and
-  image parts. (Package-level byte equality is a different question: OPC ZIP
-  entries carry a wall-clock timestamp.)
+- **The emit is deterministic.** Figure relationship ids are assigned explicitly,
+  never left to the SDK's random generator, because the drawing XML names them. See
+  *The same document gives the same bytes* above.
 
 Sizing is 96 dpi: `Pixels` converts at 9525 EMU per pixel, `Emu` is the explicit
 override, and `Intrinsic` reads the payload — an SVG's `viewBox` (then its

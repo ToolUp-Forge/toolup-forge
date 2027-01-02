@@ -114,8 +114,8 @@ mints a random id per part that lands verbatim in the drawing XML. Two emits of 
 therefore produce byte-identical document and image parts. **If you kept your own emitter, keep
 assigning ids explicitly**; the defect does not fail loudly, it just hashes differently every run.
 
-Package-level byte equality is still not available: OPC ZIP entries carry a wall-clock timestamp.
-Compare parts, not containers.
+Up to 0.56.0 the package's own bytes still differ between two emits, because its ZIP entries carry
+the time of writing: compare parts, not containers. From 0.57.0 the whole package is the same.
 
 ## Verification
 

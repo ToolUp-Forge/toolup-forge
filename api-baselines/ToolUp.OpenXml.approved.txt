@@ -181,6 +181,7 @@ ToolUp.OpenXml.Package.ensureCommentsPart(DocumentFormat.OpenXml.Packaging.Wordp
 ToolUp.OpenXml.Package.ensureNumberingPart(DocumentFormat.OpenXml.Packaging.WordprocessingDocument) : DocumentFormat.OpenXml.Packaging.NumberingDefinitionsPart
 ToolUp.OpenXml.Package.ensureStylesPart(DocumentFormat.OpenXml.Packaging.WordprocessingDocument) : DocumentFormat.OpenXml.Packaging.StyleDefinitionsPart
 ToolUp.OpenXml.Package.mainPart(DocumentFormat.OpenXml.Packaging.WordprocessingDocument) : DocumentFormat.OpenXml.Packaging.MainDocumentPart
+ToolUp.OpenXml.Package.normalise(System.Byte[]) : System.Byte[]
 ToolUp.OpenXml.Package.numberingPart(DocumentFormat.OpenXml.Packaging.WordprocessingDocument) : Microsoft.FSharp.Core.FSharpOption`1[DocumentFormat.OpenXml.Packaging.NumberingDefinitionsPart]
 ToolUp.OpenXml.Package.openEdit(System.IO.Stream) : DocumentFormat.OpenXml.Packaging.WordprocessingDocument
 ToolUp.OpenXml.Package.openRead(System.IO.Stream) : DocumentFormat.OpenXml.Packaging.WordprocessingDocument

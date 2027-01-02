@@ -444,12 +444,9 @@ let private utf8NoBom = UTF8Encoding false
 /// `MainDocumentPart.AddImagePart` without an id mints a random one
 /// (`R97b4636297444240`), and that id lands verbatim in the drawing
 /// XML — so two emits of the same model would differ in bytes while
-/// rendering identically. That is the shape that survives review and
-/// then breaks a content-addressed or golden-file consumer, so the
-/// emitter owns the ids: `rTuFig<kind><ordinal>`, ordinal being the
-/// figure's 1-based position in emission order. The prefix cannot
-/// collide with the SDK's own allocations, which are either `rId<n>`
-/// or `R<hex>`.
+/// rendering identically. The emitter owns the ids, as `Package` does
+/// for every other part: `rTuFig<kind><ordinal>`, ordinal being the
+/// figure's 1-based position in emission order.
 let private figureRelationshipId (kind: string) (ordinal: int) : string = sprintf "rTuFig%s%d" kind ordinal
 
 /// The image-part content type for a figure's declared MIME type. An
@@ -739,7 +736,7 @@ let private emitComments (doc: WordprocessingDocument) (comments: Comment list) 
 // ─── Entry points ────────────────────────────────────────────────
 
 /// Emit the model's document parts as a `.docx` package onto the
-/// stream. The stream is written and left open; the caller owns it.
+/// stream, before its bytes are normalised.
 let private toStreamCore (model: DocModel) (stream: Stream) : unit =
     use doc = Package.create stream
     let main = Package.mainPart doc
@@ -769,12 +766,18 @@ let private toStreamCore (model: DocModel) (stream: Stream) : unit =
 /// package onto the stream. The document parts are written first;
 /// each `CustomPart` is then attached at the OPC level (a part with a
 /// content-type override + a package-root relationship). Passing `[]`
-/// is byte-for-byte equivalent to a custom-part-free emit. The stream
-/// must be seekable and writable; it is left open and the caller owns
-/// it.
+/// is byte-for-byte equivalent to a custom-part-free emit.
+///
+/// The same model and parts always give the same bytes (see
+/// `Package.normalise`), as they do from every entry point below. The
+/// stream must be readable, seekable and writable; it is left open and
+/// the caller owns it.
 let toStreamWith (customParts: CustomPart list) (model: DocModel) (stream: Stream) : unit =
     toStreamCore model stream
-    Package.attachCustomParts stream customParts
+
+    match customParts with
+    | [] -> Package.normaliseStream stream
+    | parts -> Package.attachCustomParts stream parts
 
 /// Emit the model as a `.docx` package onto the stream. The stream is
 /// written and left open; the caller owns it.
