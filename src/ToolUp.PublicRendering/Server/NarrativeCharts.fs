@@ -108,18 +108,32 @@ module NarrativeCharts =
 
     let private viewBox = sprintf "0 0 %s %s" (fmt W) (fmt H)
 
+    /// What to multiply the values by before they are measured, so that
+    /// neither their range nor the plot height times it overflows. It is one,
+    /// which changes nothing, unless a value is near the largest a float
+    /// holds. Otherwise it is a power of two, which keeps the proportions
+    /// exact, and 512 is the smallest that leaves room for a plot height of
+    /// 136 over a range of twice the largest float.
+    let private prescale (values: float list) : float =
+        if values |> List.exists (fun v -> abs v > 1e300) then
+            1.0 / 512.0
+        else
+            1.0
+
     /// Map values to the plot coordinates of a line or an area. x is evenly
     /// spaced from edge to edge of the plot; y inverts the value range into
     /// the plot height (a flat series renders at the vertical midpoint).
     let private project (points: (string * float) list) : (float * float) list =
         let n = List.length points
         let values = points |> List.map snd
+        let scale = prescale values
+        let values = values |> List.map (fun v -> v * scale)
         let lo = List.min values
         let hi = List.max values
         let span = hi - lo
 
-        points
-        |> List.mapi (fun i (_, v) ->
+        values
+        |> List.mapi (fun i v ->
             let x =
                 if n = 1 then
                     W / 2.0
@@ -172,8 +186,9 @@ module NarrativeCharts =
     /// bar of no height; any other value draws at least the smallest height a
     /// coordinate can state.
     let private renderBars (values: float list) : XmlNode list =
-        let hi = max 0.0 (List.max values)
-        let span = hi - min 0.0 (List.min values)
+        let scale = prescale values
+        let hi = scale * max 0.0 (List.max values)
+        let span = hi - scale * min 0.0 (List.min values)
         let bandW = plotW / float (List.length values)
         let barW = bandW * 0.6
 
@@ -192,7 +207,7 @@ module NarrativeCharts =
                     if v = 0.0 then
                         0.0
                     else
-                        max 0.1 (Math.Round(plotH * abs v / span, 1))
+                        max 0.1 (Math.Round(plotH * (scale * abs v) / span, 1))
 
                 tag "rect" [
                     _class "tu-chart__bar"

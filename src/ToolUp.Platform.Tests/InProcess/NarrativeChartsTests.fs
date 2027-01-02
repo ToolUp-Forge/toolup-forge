@@ -587,6 +587,37 @@ let tests =
                 Expect.stringContains document "No chart data." "which says so"
             }
 
+        // ─── Finite values near the largest a float holds ────────────
+
+        // Each series is drawn again with its huge values brought down to an
+        // ordinary size. The proportions are the same, so the bytes must be.
+        let hugeSeries = [
+            "a range wider than a float holds", "A=1.7e308;B=-1.7e308;C=0", "A=1.7;B=-1.7;C=0"
+            "one huge value beside ordinary ones", "A=10;B=1.7e308;C=-5", "A=10;B=1.7e30;C=-5"
+            "one huge negative value beside ordinary ones", "A=10;B=-1.7e308;C=-5", "A=10;B=-1.7e30;C=-5"
+            "a huge value beside the smallest one", "A=1.7e308;B=5e-324;C=-5e-324", "A=1.7;B=5e-324;C=-5e-324"
+        ]
+
+        for kind in [ "line"; "area"; "bar" ] do
+            for case, points, ordinary in hugeSeries do
+                test (sprintf "a chart of kind %s over %s is drawn to scale" kind case) {
+                    let forms points =
+                        let props = Map [ "chart.kind", kind; "chart.points", points ]
+
+                        [
+                            "page", RenderView.AsString.htmlNode (NarrativeCharts.renderChart props)
+                            "document", NarrativeCharts.renderSvgDocument props
+                        ]
+
+                    let drawn = forms points
+
+                    for form, markup in drawn do
+                        Expect.isFalse (markup.Contains "NaN") (form + ": no NaN reaches the markup")
+                        Expect.isFalse (markup.Contains "Infinity") (form + ": no infinity reaches the markup")
+
+                    Expect.equal drawn (forms ordinary) "the chart of the same proportions at an ordinary size"
+                }
+
         test "a title no XML file may carry as written still gives an SVG document" {
             let loneSurrogate = System.String(char 0xD800, 1)
             let title = "A < B & \"C\" \u0001\uFFFF é \U0001F600" + loneSurrogate
