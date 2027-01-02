@@ -980,9 +980,10 @@ digest of its own content: a hand-edited map fails to parse, and `Select` fails 
 apiece). The figure is in the migration note. It is not a gate step: nothing in the gate reads the map
 (`gate-reads.json` names it under `notRead`), so a map-only commit is gate-inert.
 
-**Who keeps it current.** The scheduled `coverage-map` workflow re-records it weekly on `main` and commits it when it
-moved. A map stays usable for `maxAgeDays` (14) after the commit it was recorded over. **A stale map is a finding**, not
-a skipped list: `Select` fires `stale-map` and runs the full lane until the map is re-recorded.
+**Who keeps it current.** The scheduled `coverage-map` workflow re-records it weekly on `main`, pushes the updated map
+to `chore/coverage-map`, and opens or updates a pull request against `main` when it moved (rather than pushing directly
+to protected `main`). A map stays usable for `maxAgeDays` (14) after the commit it was recorded over. **A stale map is a
+finding**, not a skipped list: `Select` fires `stale-map` and runs the full lane until the map is re-recorded.
 
 **What the map cannot see, and the rules that cover it.** Method-compilation events see a method the first time it
 runs, so a map is blind to a source whose code runs without being compiled there: an F# `inline` body (copied into its
@@ -1028,11 +1029,14 @@ fails that pack.
 touches one, and the registration guard runs in every lane. The cost: a registration added without its test file changing is not
 diffed. Declare it.
 
-**The legs follow the diff.** The `ClientTier` leg runs only when client-tier code moved. Samples builds every sample in every
-lane, and transpiles the Fable ones only when client-tier code moved. Analyzers always runs. "Client-tier" is decided
-conservatively: anything under `samples/`, and any `src/` project not named as server-only, build-only or
-.NET-test-only. A guess can only add minutes, never skip a leg that mattered. A lists file written by hand, with no
-manifest beside it, runs every leg.
+**The legs follow the diff.** The `ClientTier` leg runs only when client-tier code moved. Under `VerifySelected` (the
+`affected` lane with a selection manifest), the `Samples` leg runs only when `samples/**`, `sample-exclusions.json`,
+`SampleGate.fs`, an `api-baselines/*.approved.txt` public surface baseline, or a client-tier path moved (and transpiles
+the Fable samples only when client-tier code moved); under `fast`, `full`, any forcing path, or a hand-written lists
+file with no manifest beside it, `Samples` still builds every sample unconditionally. Analyzers always runs.
+"Client-tier" is decided conservatively: anything under `samples/`, and any `src/` project not named as server-only,
+build-only or .NET-test-only. A guess can only add minutes, never skip a leg that mattered. A lists file written by
+hand, with no manifest beside it, runs every leg.
 
 **What the run says about itself.** `Select` writes the manifest (`--out`) and the lists file beside it (`.lists`),
 which points back at the manifest. Under `affected`, `VerifyAll` prints the manifest summary before anything runs:

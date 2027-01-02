@@ -236,6 +236,15 @@ let main args =
         | Some m -> m.ClientTierMoved
         | None -> true
 
+    /// Did any sample, sample-gate config, client-tier, or public-API baseline
+    /// path move, as far as the `affected` lane knows? With no manifest to say
+    /// (a lists file written by hand) the answer is yes: never skip Samples on
+    /// a guess.
+    let affectedSamplesMoved =
+        match affectedManifest with
+        | Some m -> m.SamplesMoved
+        | None -> true
+
     let selectedUnitPacks: Set<string> option =
         match selectedManifest with
         | Some(_, m) when not m.Forced ->
@@ -252,10 +261,12 @@ let main args =
 
     /// The lanes a row runs in once the `affected` lane's selection is read.
     /// The graph source names the packs no changed path reaches, a selected
-    /// manifest names only the unit packs to run, and the client tier is
-    /// transpiled only when the diff reached it (with no manifest to say, it
-    /// runs: a leg skipped on a guess is the direction that ships a broken
-    /// client tier). A skipped row runs nothing under the lane that selected it.
+    /// manifest names only the unit packs to run, the client tier is transpiled
+    /// only when the diff reached it, and Samples runs only when a sample,
+    /// sample-gate, client-tier, or public-API baseline path moved (with no
+    /// manifest to say, both run: a leg skipped on a guess is the direction
+    /// that ships a broken client tier or sample). A skipped row runs nothing
+    /// under the lane that selected it.
     let effectiveLanes (r: GateLeg<TestLane.Lane>) =
         let graphSkipped =
             match affectedManifest with
@@ -270,8 +281,9 @@ let main args =
             | _ -> false
 
         let fableSkipped = r.Name = "ClientTier" && not affectedClientTierMoved
+        let samplesSkipped = r.Name = "Samples" && not affectedSamplesMoved
 
-        if fableSkipped || graphSkipped || unitExcluded then
+        if fableSkipped || samplesSkipped || graphSkipped || unitExcluded then
             Set.remove TestLane.Lane.Affected r.Lanes
         else
             r.Lanes
