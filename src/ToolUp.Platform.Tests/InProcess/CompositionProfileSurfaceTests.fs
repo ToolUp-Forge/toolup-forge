@@ -219,6 +219,7 @@ let private tokenSections = [
     "§P2.37 `selfHostedModel.abilities` element", "selfHostedModel.abilities"
     "§P2.38 `modelledFacts.narrativeRunModes` and `modelledFacts.assistantRunModes`", "modelledFacts.narrativeRunModes"
     "§P2.38 `modelledFacts.narrativeRunModes` and `modelledFacts.assistantRunModes`", "modelledFacts.assistantRunModes"
+    "§P2.39 `groundedNarrative.referenceKinds` element", "groundedNarrative.referenceKinds"
 ]
 
 let documentFindings (p: Profile) : string list = [
@@ -1860,6 +1861,215 @@ let narrativeKnowledgeFindings (p: Profile) (read: string -> JsonElement) : stri
 
     if not published then
         "no accepted narrative reads an authenticated collection on a publication page, so §P4.99's named readers went untested"
+]
+
+// ── 3g'. a narrative's citable reference kinds ───────────────────────
+
+/// §P4.24's grammar for `referenceKinds`, as (fault, narrative id): present, it is a non-empty array of
+/// distinct strings that includes `fact`.
+let private referenceKindsShapeFaults (doc: JsonElement) : (string * string) list = [
+    for n in nodesOfKind "groundedNarrative" doc do
+        let id = str "id" n |> Option.defaultValue "?"
+
+        match prop "referenceKinds" n with
+        | None -> ()
+        | Some _ ->
+            match stringArray "referenceKinds" n with
+            | None -> "not-array", id
+            | Some [] -> "empty", id
+            | Some kinds ->
+                if List.distinct kinds <> kinds then
+                    "twice", id
+
+                if not (List.contains "fact" kinds) then
+                    "no-fact", id
+]
+
+/// §P2.39's vocabulary check on `referenceKinds`, as (narrative id, token): each entry outside the
+/// registered closed vocabulary.
+let private referenceKindsUnknownFaults (registered: Set<string>) (doc: JsonElement) : (string * string) list = [
+    for n in nodesOfKind "groundedNarrative" doc do
+        let id = str "id" n |> Option.defaultValue "?"
+
+        match stringArray "referenceKinds" n with
+        | Some kinds ->
+            for k in kinds do
+                if not (registered.Contains k) then
+                    id, k
+        | None -> ()
+]
+
+/// §P4.138, as each narrative id whose well-formed `referenceKinds` names `mfact` in a composition with
+/// no `modelledFacts` node. A narrative already failing §P2.39 or §P4.24's `referenceKinds` clause is not
+/// also refused here (one refusal per fault).
+let private referenceKindsModelledAbsentFaults (registered: Set<string>) (doc: JsonElement) : string list = [
+    if (nodesOfKind "modelledFacts" doc).IsEmpty then
+        let malformed = referenceKindsShapeFaults doc |> List.map snd |> Set.ofList
+
+        let unknown =
+            referenceKindsUnknownFaults registered doc |> List.map fst |> Set.ofList
+
+        for n in nodesOfKind "groundedNarrative" doc do
+            let id = str "id" n |> Option.defaultValue "?"
+
+            if not (malformed.Contains id) && not (unknown.Contains id) then
+                match stringArray "referenceKinds" n with
+                | Some kinds when List.contains "mfact" kinds -> id
+                | _ -> ()
+]
+
+/// Reduces each `groundedNarrative` in `doc` to its `(id, GroundedNarrativeDefinition.ReferenceKinds)`
+/// through `GroundedNarrativeDefinition.withReferenceKinds` when `referenceKinds` is present, or leaving
+/// `GroundedNarrativeDefinition.defaultReferenceKinds` when absent.
+let reduceNarrativeReferenceKinds (doc: JsonElement) : (string * Set<string>) list = [
+    for n in nodesOfKind "groundedNarrative" doc do
+        let id = str "id" n |> Option.defaultValue "?"
+
+        let baseDef =
+            GroundedNarrativeDefinition.create
+                id
+                (str "displayName" n |> Option.defaultValue id)
+                (str "moduleId" n |> Option.defaultValue "mod")
+                (str "principal" n |> Option.defaultValue "narrator")
+                (str "title" n |> Option.defaultValue id)
+                (str "prompt" n |> Option.defaultValue "")
+                []
+
+        let reduced =
+            match stringArray "referenceKinds" n with
+            | Some kinds -> GroundedNarrativeDefinition.withReferenceKinds kinds baseDef
+            | None -> baseDef
+
+        id, reduced.ReferenceKinds
+]
+
+/// §P2.39, §P4.24's `referenceKinds` clause and §P4.138, executed over every vector. A vector refused
+/// under `narrative-modelled-facts-absent` must fail §P4.138 alone; a `token-unregistered` vector whose
+/// narrative carries `referenceKinds` must fail §P2.39 alone; a `narrative-malformed` vector whose
+/// narrative carries `referenceKinds` must fail §P4.24's clause alone with a single shape fault (and
+/// empty, duplicate and missing-`fact` faults must each be exhibited); every other vector must commit
+/// none of the three; and an accepted vector must carry two narratives over one `modelledFacts` store,
+/// one naming `mfact` and one omitting `referenceKinds`.
+let narrativeReferenceKindsFindings (p: Profile) (read: string -> JsonElement) : string list = [
+    let registered =
+        tokensOf p "groundedNarrative.referenceKinds"
+        |> Option.bind (prop "tokens")
+        |> strings
+        |> Set.ofList
+
+    if registered.IsEmpty then
+        "the registry declares no groundedNarrative.referenceKinds vocabulary"
+
+    let refusalClass = "narrative-modelled-facts-absent"
+    let registeredClasses = strings (prop "refusalClasses" p.Registry)
+
+    if not (List.contains refusalClass registeredClasses) then
+        sprintf "the registry does not list %s, which §P4.138 refuses a narrative under" refusalClass
+
+    let mutable refusedModelledAbsent = false
+    let mutable refusedUnknown = false
+    let mutable refusedEmpty = false
+    let mutable refusedTwice = false
+    let mutable refusedNoFact = false
+    let mutable acceptedModelledAndDefault = false
+
+    for e in vectorEntries p do
+        let id = str "id" e |> Option.defaultValue "?"
+        let doc = read (str "file" e |> Option.defaultValue "")
+        let narratives = nodesOfKind "groundedNarrative" doc
+
+        let carriesMember =
+            narratives |> List.exists (prop "referenceKinds" >> Option.isSome)
+
+        let shape = referenceKindsShapeFaults doc
+        let unknown = referenceKindsUnknownFaults registered doc
+        let modelledAbsent = referenceKindsModelledAbsentFaults registered doc
+
+        match str "reject" e with
+        | Some rule when rule = refusalClass ->
+            refusedModelledAbsent <- true
+
+            if modelledAbsent.IsEmpty then
+                sprintf "%s: refused as %s, and it meets §P4.138" id refusalClass
+
+            if not unknown.IsEmpty then
+                sprintf "%s: refused as %s, and it also fails §P2.39: %A" id refusalClass unknown
+
+            if not shape.IsEmpty then
+                sprintf "%s: refused as %s, and it also fails §P4.24 referenceKinds: %A" id refusalClass shape
+        | Some "token-unregistered" when carriesMember ->
+            if not unknown.IsEmpty then
+                refusedUnknown <- true
+
+            if not shape.IsEmpty then
+                sprintf "%s: refused as token-unregistered, and it also fails §P4.24 referenceKinds: %A" id shape
+
+            if not modelledAbsent.IsEmpty then
+                sprintf "%s: refused as token-unregistered, and it also fails §P4.138: %A" id modelledAbsent
+        | Some "narrative-malformed" when carriesMember ->
+            if shape.IsEmpty then
+                sprintf "%s: refused as narrative-malformed, and its referenceKinds meets §P4.24" id
+
+            if shape.Length > 1 then
+                sprintf
+                    "%s: refused as narrative-malformed, and its referenceKinds commits multiple shape faults: %A"
+                    id
+                    shape
+
+            for fault, _ in shape do
+                if fault = "empty" then
+                    refusedEmpty <- true
+
+                if fault = "twice" then
+                    refusedTwice <- true
+
+                if fault = "no-fact" then
+                    refusedNoFact <- true
+
+            if not unknown.IsEmpty then
+                sprintf "%s: refused as narrative-malformed, and it also fails §P2.39: %A" id unknown
+
+            if not modelledAbsent.IsEmpty then
+                sprintf "%s: refused as narrative-malformed, and it also fails §P4.138: %A" id modelledAbsent
+        | _ ->
+            if not modelledAbsent.IsEmpty then
+                sprintf "%s: §P4.138 refuses it, and the vector does not say so: %A" id modelledAbsent
+
+            if not unknown.IsEmpty then
+                sprintf "%s: §P2.39 refuses its referenceKinds, and the vector does not say so: %A" id unknown
+
+            if not shape.IsEmpty then
+                sprintf "%s: §P4.24 refuses its referenceKinds, and the vector does not say so: %A" id shape
+
+            if str "kind" e = Some "round-trip" || str "kind" e = Some "accept" then
+                let hasStore = not (nodesOfKind "modelledFacts" doc).IsEmpty
+
+                let hasModelled =
+                    narratives
+                    |> List.exists (fun n -> stringArray "referenceKinds" n |> Option.exists (List.contains "mfact"))
+
+                let hasOmitted = narratives |> List.exists (prop "referenceKinds" >> Option.isNone)
+
+                if hasStore && hasModelled && hasOmitted then
+                    acceptedModelledAndDefault <- true
+
+    if not refusedModelledAbsent then
+        sprintf "no vector is refused as %s, so §P4.138 went untested" refusalClass
+
+    if not refusedUnknown then
+        "no token-unregistered vector carries an unknown groundedNarrative.referenceKinds token, so §P2.39 went untested"
+
+    if not refusedEmpty then
+        "no narrative-malformed vector carries an empty referenceKinds list, so §P4.24's empty check went untested"
+
+    if not refusedTwice then
+        "no narrative-malformed vector repeats a kind in referenceKinds, so §P4.24's distinct check went untested"
+
+    if not refusedNoFact then
+        "no narrative-malformed vector omits fact from referenceKinds, so §P4.24's fact-inclusion check went untested"
+
+    if not acceptedModelledAndDefault then
+        "no accepted vector carries two narratives over one modelledFacts store (one naming mfact and one omitting referenceKinds), so §P3.4's referenceKinds went untested"
 ]
 
 // ── 3h. a narrative's address ────────────────────────────────────────
@@ -5051,6 +5261,148 @@ let surfaceFindings (p: Profile) (surface: Surface) : string list = [
 
         yield! resolveTarget "groundedNarrative.knowledgeReads" target
     | None -> "groundedNarrative.knowledgeReads: the surface binding names no builder"
+
+    // A narrative's citable reference kinds: the member reduces to GroundedNarrativeDefinition.withReferenceKinds
+    // (and alongside withCitableReferenceKinds, ReferenceKinds, defaultReferenceKinds, each token's constant,
+    // and GroundingOffenceReason.UndeclaredReferenceKind).
+    match prop "groundedNarrative" b |> Option.bind (prop "referenceKinds") with
+    | None -> "groundedNarrative.referenceKinds: the surface binding binds nothing"
+    | Some target ->
+        if (str "reducesTo" target |> Option.defaultValue "").Trim() = "" then
+            "groundedNarrative.referenceKinds: the binding states nothing it reduces to"
+
+        yield! resolveTarget "groundedNarrative.referenceKinds" target
+
+        match prop "additiveBuilder" target with
+        | Some ab -> yield! resolveTarget "groundedNarrative.referenceKinds.additiveBuilder" ab
+        | None -> "groundedNarrative.referenceKinds: the surface binding names no additiveBuilder"
+
+        match prop "field" target with
+        | None -> "groundedNarrative.referenceKinds: the surface binding names no field"
+        | Some field ->
+            yield! resolveTarget "groundedNarrative.referenceKinds.field" field
+
+            match
+                resolveType
+                    (str "assembly" field |> Option.defaultValue "?")
+                    (str "type" field |> Option.defaultValue "?")
+            with
+            | Ok t ->
+                let fieldName = str "member" field |> Option.defaultValue "?"
+
+                match Option.ofObj (t.GetProperty(fieldName, BindingFlags.Public ||| BindingFlags.Instance)) with
+                | Some p when p.PropertyType = typeof<Set<string>> -> ()
+                | Some p ->
+                    sprintf
+                        "groundedNarrative.referenceKinds.field %s.%s has type %s, expected Set<string>"
+                        t.Name
+                        fieldName
+                        p.PropertyType.Name
+                | None -> sprintf "groundedNarrative.referenceKinds.field: %s has no property %s" t.Name fieldName
+            | Error _ -> ()
+
+        let defaultTokens = strings (prop "defaultTokens" target)
+
+        match prop "defaultMember" target with
+        | None -> "groundedNarrative.referenceKinds: the surface binding names no defaultMember"
+        | Some dm ->
+            yield! resolveTarget "groundedNarrative.referenceKinds.defaultMember" dm
+
+            match
+                resolveType (str "assembly" dm |> Option.defaultValue "?") (str "type" dm |> Option.defaultValue "?")
+            with
+            | Ok t ->
+                let memberName = str "member" dm |> Option.defaultValue "?"
+                let flags = BindingFlags.Public ||| BindingFlags.Static
+
+                let raw =
+                    match
+                        Option.ofObj (t.GetProperty(memberName, flags)), Option.ofObj (t.GetField(memberName, flags))
+                    with
+                    | Some propInfo, _ -> Some(propInfo.GetValue null)
+                    | None, Some fieldInfo -> Some(fieldInfo.GetValue null)
+                    | None, None -> None
+
+                match raw with
+                | Some(:? Set<string> as defaults) ->
+                    yield!
+                        both
+                            "groundedNarrative.referenceKinds defaultTokens"
+                            ("GroundedNarrativeDefinition.defaultReferenceKinds", Set.toList defaults)
+                            ("the surface binding", defaultTokens)
+                | other ->
+                    sprintf
+                        "groundedNarrative.referenceKinds.defaultMember %s.%s did not yield Set<string> (%A)"
+                        t.Name
+                        memberName
+                        other
+            | Error _ -> ()
+
+        let boundTokens = prop "tokens" target |> members
+
+        yield!
+            both
+                "groundedNarrative.referenceKinds tokens"
+                ("the registry", registryTokens "groundedNarrative.referenceKinds")
+                ("the surface binding", boundTokens |> List.map fst)
+
+        for token, entry in boundTokens do
+            yield! resolveTarget (sprintf "groundedNarrative.referenceKinds token %s" token) entry
+
+            match
+                resolveType
+                    (str "assembly" entry |> Option.defaultValue "?")
+                    (str "type" entry |> Option.defaultValue "?")
+            with
+            | Ok t ->
+                let memberName = str "member" entry |> Option.defaultValue "?"
+                let flags = BindingFlags.Public ||| BindingFlags.Static
+
+                let held =
+                    match
+                        Option.ofObj (t.GetField(memberName, flags)), Option.ofObj (t.GetProperty(memberName, flags))
+                    with
+                    | Some f, _ when f.IsLiteral -> f.GetRawConstantValue() |> Option.ofObj
+                    | Some f, _ -> f.GetValue null |> Option.ofObj
+                    | None, Some propInfo -> propInfo.GetValue null |> Option.ofObj
+                    | None, None -> None
+
+                match held, str "value" entry with
+                | Some(:? string as s), Some stated when s = stated && s = token -> ()
+                | Some(:? string as s), Some stated ->
+                    sprintf
+                        "groundedNarrative.referenceKinds token %s: stated %s, forge's %s.%s holds %s"
+                        token
+                        stated
+                        t.Name
+                        memberName
+                        s
+                | _, None -> sprintf "groundedNarrative.referenceKinds token %s: the binding states no value" token
+                | other, _ ->
+                    sprintf
+                        "groundedNarrative.referenceKinds token %s: forge's %s.%s did not yield string (%A)"
+                        token
+                        t.Name
+                        memberName
+                        other
+            | Error _ -> ()
+
+        match prop "refusal" target with
+        | None -> "groundedNarrative.referenceKinds: the surface binding names no refusal union case"
+        | Some refusal ->
+            match
+                resolveType
+                    (str "assembly" refusal |> Option.defaultValue "?")
+                    (str "type" refusal |> Option.defaultValue "?")
+            with
+            | Error msg -> sprintf "groundedNarrative.referenceKinds.refusal: %s" msg
+            | Ok t when not (FSharpType.IsUnion t) ->
+                sprintf "groundedNarrative.referenceKinds.refusal: %s is not a union" t.FullName
+            | Ok t ->
+                let caseName = str "case" refusal |> Option.defaultValue "?"
+
+                if not (FSharpType.GetUnionCases t |> Array.exists (fun c -> c.Name = caseName)) then
+                    sprintf "groundedNarrative.referenceKinds.refusal: %s has no union case %s" t.Name caseName
 
     // A narrative's address and the capture that selects it, a page's id, a subscription's and a pull's zone, and a
     // subscription's audience and operational recipients, given either way: each reduces to a member that resolves.
@@ -9606,5 +9958,211 @@ let tests =
             let selectedKinds = selectedDemands data kbVector
             Expect.isTrue (List.contains "relationalStore" selectedKinds) "demands relationalStore"
             Expect.isFalse (List.contains "cache" selectedKinds) "does not demand Redis cache"
+        }
+
+        test "a narrative's reference kinds name registered kinds once, and mfact stands only beside a modelled store" {
+            let p = load ()
+            expectNone (narrativeReferenceKindsFindings p (readVector p))
+        }
+
+        test "a narrative's referenceKinds reduces to GroundedNarrativeDefinition, and every 8.27 vector omits it" {
+            let p = load ()
+
+            let accepted =
+                readVector p "profile-server-app-host/grounded-narrative-reference-kinds.json"
+
+            let reduced = reduceNarrativeReferenceKinds accepted |> Map.ofList
+
+            let expectedWithModelled =
+                GroundedNarrativeDefinition.create
+                    "executive-briefing"
+                    "Executive briefing"
+                    "trade"
+                    "narrator"
+                    "Executive briefing"
+                    ""
+                    []
+                |> GroundedNarrativeDefinition.withCitableReferenceKinds [
+                    ToolUp.Facts.ModelledFactCitation.ReferenceKind
+                ]
+
+            Expect.equal
+                (reduced.TryFind "executive-briefing")
+                (Some expectedWithModelled.ReferenceKinds)
+                "a narrative declaring all six kinds reduces to the same ReferenceKinds set as withCitableReferenceKinds [ mfact ]"
+
+            Expect.equal
+                (reduced.TryFind "daily-actuals")
+                (Some GroundedNarrativeDefinition.defaultReferenceKinds)
+                "a narrative omitting referenceKinds reduces to GroundedNarrativeDefinition.defaultReferenceKinds"
+
+            Expect.isFalse
+                (reduced["daily-actuals"].Contains ToolUp.Facts.ModelledFactCitation.ReferenceKind)
+                "the omitted sibling excludes mfact"
+
+            // A narrative restricted to raw observed facts excludes calc, fcst, view, knowledge and mfact.
+            let factsOnlyDoc =
+                JsonDocument
+                    .Parse(
+                        "{\"kind\":\"groundedNarrative\",\"id\":\"actuals-only\",\"referenceKinds\":[\"fact\"],\"children\":[]}"
+                    )
+                    .RootElement
+
+            Expect.equal
+                (reduceNarrativeReferenceKinds factsOnlyDoc)
+                [ "actuals-only", set [ ToolUp.Platform.Narrative.NarrativeCitation.FactKind ] ]
+                "referenceKinds: [\"fact\"] restricts ReferenceKinds to observed facts alone"
+
+            // Compatibility: every vector from 8.27 and earlier carries no referenceKinds, reduces every
+            // narrative to defaultReferenceKinds, commits no referenceKinds fault, and keeps its recorded bytes.
+            let added =
+                set [
+                    "grounded-narrative-reference-kinds"
+                    "reject-narrative-modelled-facts-absent"
+                    "reject-narrative-reference-kind-unknown"
+                    "reject-narrative-reference-kinds-empty"
+                    "reject-narrative-reference-kinds-duplicate"
+                    "reject-narrative-reference-kinds-no-fact"
+                ]
+
+            let earlier =
+                vectorEntries p
+                |> List.filter (fun e ->
+                    str "id" e
+                    |> Option.forall (fun id -> not (added.Contains(id.Substring(id.IndexOf '/' + 1)))))
+
+            Expect.isNonEmpty earlier "the 8.27 vectors are read"
+
+            let registered =
+                tokensOf p "groundedNarrative.referenceKinds"
+                |> Option.bind (prop "tokens")
+                |> strings
+                |> Set.ofList
+
+            for e in earlier do
+                let doc = readVector p (str "file" e |> Option.defaultValue "")
+                let id = str "id" e |> Option.defaultValue "?"
+
+                for n in nodesOfKind "groundedNarrative" doc do
+                    Expect.isNone (prop "referenceKinds" n) (sprintf "%s carries no referenceKinds" id)
+
+                for narrativeId, kinds in reduceNarrativeReferenceKinds doc do
+                    Expect.equal
+                        kinds
+                        GroundedNarrativeDefinition.defaultReferenceKinds
+                        (sprintf "%s: %s reduces to defaultReferenceKinds" id narrativeId)
+
+                Expect.isEmpty (referenceKindsShapeFaults doc) (sprintf "%s: no referenceKinds shape fault" id)
+                Expect.isEmpty (referenceKindsUnknownFaults registered doc) (sprintf "%s: no unknown reference kind" id)
+                Expect.isEmpty (referenceKindsModelledAbsentFaults registered doc) (sprintf "%s: no §P4.138 fault" id)
+
+            for vectorFile, expectedSha in
+                [
+                    "grounded-narrative.json", "38a027798df715f7b8156f6f8cd380050442d52e5710e32fb1912f2754109d7d"
+                    "modelled-facts.json", "dedede8431aaa3ea3a19c1e40de4af576e13460d89c922303d7560d76e4ccfc1"
+                ] do
+                let file = Path.Combine(p.Dir, "fixtures", "profile-server-app-host", vectorFile)
+                let bytes = File.ReadAllBytes file
+                Expect.equal (sha256Hex bytes) expectedSha (sprintf "%s holds its 8.27 digest" vectorFile)
+
+                use written = new MemoryStream()
+
+                do
+                    use writer =
+                        new Utf8JsonWriter(
+                            written,
+                            JsonWriterOptions(Encoder = Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping)
+                        )
+
+                    JsonDocument.Parse(bytes).RootElement.WriteTo writer
+
+                Expect.sequenceEqual
+                    (written.ToArray())
+                    bytes
+                    (sprintf "%s round-trips byte for byte with referenceKinds omitted" vectorFile)
+        }
+
+        test "a narrative's referenceKinds: each check goes red on a planted mismatch" {
+            let p = load ()
+            let surface = reflectedSurface ()
+
+            let withBinding (edit: string -> string) =
+                let path = Path.Combine(p.Dir, "surface-binding.json")
+
+                {
+                    p with
+                        Binding = JsonDocument.Parse(edit (File.ReadAllText path)).RootElement
+                }
+
+            let vectorWith check (vector: string) (edits: (string * string) list) =
+                check p (fun (file: string) ->
+                    if file.EndsWith("/" + vector + ".json") then
+                        edits
+                        |> List.fold
+                            (fun (text: string) (from: string, into: string) ->
+                                Expect.stringContains text from (sprintf "the plant must land in %s" vector)
+                                text.Replace(from, into))
+                            ((readVector p file).GetRawText())
+                        |> fun text -> JsonDocument.Parse(text).RootElement
+                    else
+                        readVector p file)
+
+            let planted = [
+                "accepting vector stripped of modelledFacts",
+                vectorWith narrativeReferenceKindsFindings "grounded-narrative-reference-kinds" [
+                    ",{\"kind\":\"modelledFacts\",\"id\":\"modelled-facts\",\"children\":[]}", ""
+                ]
+                "reject-narrative-modelled-facts-absent given a modelledFacts node",
+                vectorWith narrativeReferenceKindsFindings "reject-narrative-modelled-facts-absent" [
+                    ",{\"kind\":\"groundedNarrative\"",
+                    ",{\"kind\":\"modelledFacts\",\"id\":\"modelled-facts\",\"children\":[]},{\"kind\":\"groundedNarrative\""
+                ]
+                "reject-narrative-reference-kind-unknown replaced with valid token",
+                vectorWith narrativeReferenceKindsFindings "reject-narrative-reference-kind-unknown" [
+                    "\"calendar\"", "\"calc\""
+                ]
+                "reject-narrative-reference-kinds-empty given a valid kind",
+                vectorWith narrativeReferenceKindsFindings "reject-narrative-reference-kinds-empty" [
+                    "\"referenceKinds\":[]", "\"referenceKinds\":[\"fact\"]"
+                ]
+                "reject-narrative-reference-kinds-duplicate deduplicated",
+                vectorWith narrativeReferenceKindsFindings "reject-narrative-reference-kinds-duplicate" [
+                    "\"referenceKinds\":[\"fact\",\"mfact\",\"mfact\"]", "\"referenceKinds\":[\"fact\",\"mfact\"]"
+                ]
+                "reject-narrative-reference-kinds-no-fact given fact",
+                vectorWith narrativeReferenceKindsFindings "reject-narrative-reference-kinds-no-fact" [
+                    "\"referenceKinds\":[\"mfact\"]", "\"referenceKinds\":[\"fact\",\"mfact\"]"
+                ]
+                "accepting vector stripped of fact in referenceKinds",
+                vectorWith narrativeReferenceKindsFindings "grounded-narrative-reference-kinds" [
+                    "\"referenceKinds\":[\"fact\",\"calc\",\"fcst\",\"view\",\"knowledge\",\"mfact\"]",
+                    "\"referenceKinds\":[\"calc\",\"fcst\",\"view\",\"knowledge\",\"mfact\"]"
+                ]
+                "surface binding naming missing builder",
+                surfaceFindings
+                    (withBinding (fun t ->
+                        t.Replace("\"member\": \"withReferenceKinds\"", "\"member\": \"plantedReferenceKinds\"")))
+                    surface
+                "surface binding stating wrong token value",
+                surfaceFindings
+                    (withBinding (fun t -> t.Replace("\"value\": \"mfact\"", "\"value\": \"planted\"")))
+                    surface
+                "surface binding missing a default token",
+                surfaceFindings
+                    (withBinding (fun t ->
+                        t.Replace(
+                            "\"defaultTokens\": [\"fact\", \"calc\", \"fcst\", \"view\", \"knowledge\"]",
+                            "\"defaultTokens\": [\"fact\", \"calc\", \"fcst\", \"view\"]"
+                        )))
+                    surface
+                "surface binding naming wrong refusal union case",
+                surfaceFindings
+                    (withBinding (fun t ->
+                        t.Replace("\"case\": \"UndeclaredReferenceKind\"", "\"case\": \"PlantedOffence\"")))
+                    surface
+            ]
+
+            for what, findings in planted do
+                Expect.isNonEmpty findings (sprintf "planting %s must be reported" what)
         }
     ]

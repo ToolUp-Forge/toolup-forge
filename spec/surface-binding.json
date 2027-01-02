@@ -1,6 +1,6 @@
 {
   "profile": "server-app-host",
-  "profileVersion": "8.27",
+  "profileVersion": "8.28",
   "note": "forge's binding of the profile's registered tokens to its own composable surface. Not part of the wire format and not normative for any other evaluator: a token is a wire spelling, and this file says which forge type, field or builder each one reduces to. It also names the parts of forge's reflected surface the profile deliberately does not register, each with its reason, so a forge release that grows its surface fails the surface check until the profile either registers the addition or says here why it does not.",
   "bases": {
     "serverApp": { "assembly": "ToolUp.Platform.Server", "type": "ToolUp.Platform.Compose.ServerApp" },
@@ -149,6 +149,71 @@
       "assembly": "ToolUp.KnowledgeBase.Server",
       "type": "ToolUp.KnowledgeBase.Server.AICompose",
       "member": "withKnowledgeReads"
+    },
+    "referenceKinds": {
+      "reducesTo": "The ReferenceKinds of the narrative's GroundedNarrativeDefinition, set by GroundedNarrativeDefinition.withReferenceKinds (every grounded narrative always admits observed facts, and a present wire referenceKinds list must include fact per §P4.24 so the wire spelling matches the admitted set one-to-one; listing all six tokens yields the same ReferenceKinds set as GroundedNarrativeDefinition.withCitableReferenceKinds [ ModelledFactCitation.ReferenceKind ]). Absent, the reduction leaves GroundedNarrativeDefinition.defaultReferenceKinds in force (fact, calc, fcst, view, knowledge — excluding mfact and any custom ICitableReferenceKind). Undeclared citations are refused under GroundingOffenceReason.UndeclaredReferenceKind. A narrative's reference kinds are not a ServerConfig setting, so the member is bound here and not under settings.",
+      "assembly": "ToolUp.Platform.Server",
+      "type": "ToolUp.Platform.Compose.GroundedNarrativeDefinitionModule",
+      "member": "withReferenceKinds",
+      "additiveBuilder": {
+        "assembly": "ToolUp.Platform.Server",
+        "type": "ToolUp.Platform.Compose.GroundedNarrativeDefinitionModule",
+        "member": "withCitableReferenceKinds"
+      },
+      "field": {
+        "assembly": "ToolUp.Platform.Server",
+        "type": "ToolUp.Platform.Compose.GroundedNarrativeDefinition",
+        "member": "ReferenceKinds"
+      },
+      "defaultMember": {
+        "assembly": "ToolUp.Platform.Server",
+        "type": "ToolUp.Platform.Compose.GroundedNarrativeDefinitionModule",
+        "member": "defaultReferenceKinds"
+      },
+      "defaultTokens": ["fact", "calc", "fcst", "view", "knowledge"],
+      "tokens": {
+        "fact": {
+          "assembly": "ToolUp.Platform.Core",
+          "type": "ToolUp.Platform.Narrative.NarrativeCitationModule",
+          "member": "FactKind",
+          "value": "fact"
+        },
+        "calc": {
+          "assembly": "ToolUp.Platform.Server",
+          "type": "ToolUp.Platform.Compose.AuthorisedCalculation",
+          "member": "ReferenceKind",
+          "value": "calc"
+        },
+        "fcst": {
+          "assembly": "ToolUp.Platform.Server",
+          "type": "ToolUp.Platform.Compose.DeclaredForecast",
+          "member": "ReferenceKind",
+          "value": "fcst"
+        },
+        "view": {
+          "assembly": "ToolUp.Facts.Server",
+          "type": "ToolUp.Facts.ViewCitation",
+          "member": "ReferenceKind",
+          "value": "view"
+        },
+        "knowledge": {
+          "assembly": "ToolUp.Platform.Core",
+          "type": "ToolUp.Platform.Narrative.NarrativeCitationModule",
+          "member": "KnowledgeKind",
+          "value": "knowledge"
+        },
+        "mfact": {
+          "assembly": "ToolUp.Facts.Server",
+          "type": "ToolUp.Facts.ModelledFactCitation",
+          "member": "ReferenceKind",
+          "value": "mfact"
+        }
+      },
+      "refusal": {
+        "assembly": "ToolUp.Platform.Core",
+        "type": "ToolUp.Platform.Narrative.GroundingOffenceReason",
+        "case": "UndeclaredReferenceKind"
+      }
     },
     "address": {
       "reducesTo": "The address function withAddress sets on the run's GroundedNarrativeDefinition: the reduction passes the application's named function, which the run calls under its projection context when it starts, and the narrative is published under GroundedNarrativeTags.addressed. A narrative's address is not a ServerConfig setting, so the member is bound here and not under settings.",
