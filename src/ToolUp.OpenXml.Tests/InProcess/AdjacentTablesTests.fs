@@ -15,12 +15,12 @@ open ToolUp.OpenXml.Tests
 
 // ─── Documents under test ────────────────────────────────────────
 
-let private paragraph (text: string) =
+let paragraph (text: string) =
     Paragraph(ParagraphModel.create [ Run.plain text ])
 
-let private emptyParagraph = Paragraph(ParagraphModel.create [])
+let emptyParagraph = Paragraph(ParagraphModel.create [])
 
-let private oneCellTable (blocks: Block list) =
+let oneCellTable (blocks: Block list) =
     Table {
         Rows = [
             {
@@ -37,7 +37,7 @@ let private oneCellTable (blocks: Block list) =
         RawGrid = None
     }
 
-let private table (name: string) = oneCellTable [ paragraph name ]
+let table (name: string) = oneCellTable [ paragraph name ]
 
 /// The blocks as they stand in the body, and the same blocks inside a
 /// table cell.
@@ -46,8 +46,8 @@ let private places: (string * (Block list -> Block list)) list = [
     "in a cell", (fun blocks -> [ oneCellTable blocks ])
 ]
 
-/// Every case ends in a paragraph, because the writer closes a cell
-/// that does not.
+/// Every case ends in a paragraph, so the separator is the only mark
+/// in it: `WriterParagraphsTests` covers a cell that ends in a table.
 let private runs: (string * Block list) list = [
     "two tables", [ table "A"; table "B"; paragraph "end" ]
     "three tables", [ paragraph "start"; table "A"; table "B"; table "C"; paragraph "end" ]
@@ -63,7 +63,7 @@ let private documents =
 
 /// The blocks as nested kinds and text: what a caller wrote, without
 /// the table properties an import fills in.
-let rec private shape (blocks: Block list) : string =
+let rec shape (blocks: Block list) : string =
     blocks
     |> List.map (function
         | Table t ->
@@ -73,22 +73,23 @@ let rec private shape (blocks: Block list) : string =
             |> String.concat "|"
             |> sprintf "table(%s)"
         | Paragraph p -> sprintf "'%s'" (ParagraphModel.text p)
+        | OpaqueBlock _ -> "opaque"
         | other -> sprintf "%A" other)
     |> String.concat " "
 
-let private shapeOf (model: DocModel) =
+let shapeOf (model: DocModel) =
     model.Sections |> List.map (fun section -> shape section.Blocks)
 
-let private readBack (model: DocModel) : ImportedDocument = Import.fromBytes (Emit.toBytes model)
+let readBack (model: DocModel) : ImportedDocument = Import.fromBytes (Emit.toBytes model)
 
 /// What `read` makes of the written body.
-let private inBody (read: Wordprocessing.Body -> 'a) (bytes: byte[]) : 'a =
+let inBody (read: Wordprocessing.Body -> 'a) (bytes: byte[]) : 'a =
     use stream = new MemoryStream(bytes)
     use doc = Package.openRead stream
     read doc.MainDocumentPart.Document.Body
 
 /// The package after `edit` has changed its body.
-let private editBody (edit: Wordprocessing.Body -> unit) (bytes: byte[]) : byte[] =
+let editBody (edit: Wordprocessing.Body -> unit) (bytes: byte[]) : byte[] =
     use stream = new MemoryStream()
     stream.Write(bytes, 0, bytes.Length)
 
@@ -114,7 +115,7 @@ let private joinedTables (body: Wordprocessing.Body) : int =
     |> Seq.filter (fun t -> t.NextSibling() :? Wordprocessing.Table)
     |> Seq.length
 
-let private bookmarks (body: Wordprocessing.Body) : string list =
+let bookmarks (body: Wordprocessing.Body) : string list =
     body.Descendants<Wordprocessing.BookmarkStart>()
     |> Seq.map _.Name.Value
     |> List.ofSeq
@@ -303,6 +304,9 @@ let tests =
                     oneCellTable [ table "B"; paragraph "between"; table "C" ]
                 ]
 
-            Expect.isEmpty (inBody bookmarks (Emit.toBytes model)) "no mark is written"
+            Expect.equal
+                (inBody bookmarks (Emit.toBytes model))
+                [ "_TuCellEnd1" ]
+                "the one mark is on the paragraph that closes the cell"
         }
     ]

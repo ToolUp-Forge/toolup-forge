@@ -13,8 +13,9 @@
 /// paragraph marks) with per-author + timestamp attribution and
 /// document-unique revision ids; paragraph comment anchors lower to
 /// `w:commentRangeStart` / `End` + `w:commentReference` plus the
-/// comments part. Two tables that follow each other are kept apart by
-/// a separator paragraph, because Word joins them into one otherwise.
+/// comments part. The writer adds a paragraph of its own where the
+/// format or Word needs one (between two tables, and where a cell or a
+/// section does not end in one) and marks it, so `Import` drops it.
 module ToolUp.OpenXml.Emit
 
 open System
@@ -47,12 +48,12 @@ let private standardNamespaces = [
 /// Revision ids must be unique document-wide; one counter spans all
 /// `w:ins` / `w:del` the emission produces. Figure ordinals do the
 /// same job for `wp:docPr/@id` and for the relationship ids the
-/// drawing XML names — see `figureRelationshipId`. Separator ordinals
-/// number the bookmarks that mark the paragraphs between tables.
+/// drawing XML names — see `figureRelationshipId`. Mark ordinals
+/// number the bookmarks that mark the paragraphs the writer adds.
 type private EmitContext = {
     mutable NextRevisionId: int
     mutable NextFigureOrdinal: int
-    mutable NextSeparatorOrdinal: int
+    mutable NextMarkOrdinal: int
     /// The main document part figure image parts are added to. Figure
     /// parts must be reached by a MAIN-DOCUMENT relationship — a
     /// package-root relationship (what `CustomPart` attaches) is not
@@ -71,9 +72,9 @@ module private EmitContext =
         ctx.NextFigureOrdinal <- ordinal + 1
         ordinal
 
-    let nextSeparatorOrdinal (ctx: EmitContext) : int =
-        let ordinal = ctx.NextSeparatorOrdinal
-        ctx.NextSeparatorOrdinal <- ordinal + 1
+    let nextMarkOrdinal (ctx: EmitContext) : int =
+        let ordinal = ctx.NextMarkOrdinal
+        ctx.NextMarkOrdinal <- ordinal + 1
         ordinal
 
 // ─── Model walks (for generated parts) ───────────────────────────
@@ -577,45 +578,32 @@ let private emitFigure (ctx: EmitContext) (figure: FigureModel) : Wordprocessing
     paragraph.AppendChild run |> ignore
     paragraph
 
-// ─── The separator between two tables ────────────────────────────
+// ─── The paragraphs the writer adds ──────────────────────────────
 
-/// Added to a separator's ordinal to give its bookmark id. A bookmark's
-/// end names its start by that id, so it stays clear of the small ids
-/// Word gives the bookmarks carried through in an `OpaqueBlock`.
+/// Added to a mark's ordinal to give its bookmark id. A bookmark's end
+/// names its start by that id, so it stays clear of the small ids Word
+/// gives the bookmarks carried through in an `OpaqueBlock`.
 [<Literal>]
-let private SeparatorBookmarkIdBase = 1_000_000_000
+let private MarkBookmarkIdBase = 1_000_000_000
 
-/// What Word needs between two tables to keep them two: an empty
-/// paragraph, here with no spacing and the shortest line the format
-/// can state, a twentieth of a point. Word still draws the last border
-/// of one table and the first border of the next. It is not hidden
-/// text, which Word may leave out of the page.
-///
-/// The bookmark is how `Import` knows the paragraph from one a caller
-/// wrote; see `Import.TableSeparatorBookmark`.
-let private tableSeparator (ctx: EmitContext) : Wordprocessing.Paragraph =
-    let ordinal = EmitContext.nextSeparatorOrdinal ctx
-    let bookmarkId = string (SeparatorBookmarkIdBase + ordinal)
-
-    let spacing =
-        Wordprocessing.SpacingBetweenLines(
-            Before = StringValue "0",
-            After = StringValue "0",
-            Line = StringValue "1",
-            LineRule = EnumValue Wordprocessing.LineSpacingRuleValues.Exact
-        )
-
-    let props = Wordprocessing.ParagraphProperties()
-    props.AppendChild spacing |> ignore
-
+/// An empty paragraph of the writer's own, with these properties. The
+/// bookmark, named `mark` and a number, is how `Import` knows the
+/// paragraph from one a caller wrote; see
+/// `Import.TableSeparatorBookmark`.
+let private markedParagraph
+    (ctx: EmitContext)
+    (mark: string)
+    (properties: OpenXmlElement list)
+    : Wordprocessing.Paragraph =
+    let ordinal = EmitContext.nextMarkOrdinal ctx
+    let bookmarkId = string (MarkBookmarkIdBase + ordinal)
     let paragraph = Wordprocessing.Paragraph()
-    paragraph.AppendChild props |> ignore
+
+    if not properties.IsEmpty then
+        paragraph.AppendChild(Wordprocessing.ParagraphProperties properties) |> ignore
 
     paragraph.AppendChild(
-        Wordprocessing.BookmarkStart(
-            Id = StringValue bookmarkId,
-            Name = StringValue(sprintf "%s%d" Import.TableSeparatorBookmark ordinal)
-        )
+        Wordprocessing.BookmarkStart(Id = StringValue bookmarkId, Name = StringValue(sprintf "%s%d" mark ordinal))
     )
     |> ignore
 
@@ -623,6 +611,21 @@ let private tableSeparator (ctx: EmitContext) : Wordprocessing.Paragraph =
     |> ignore
 
     paragraph
+
+/// What Word needs between two tables to keep them two: an empty
+/// paragraph, here with no spacing and the shortest line the format
+/// can state, a twentieth of a point. Word still draws the last border
+/// of one table and the first border of the next. It is not hidden
+/// text, which Word may leave out of the page.
+let private tableSeparator (ctx: EmitContext) : Wordprocessing.Paragraph =
+    markedParagraph ctx Import.TableSeparatorBookmark [
+        Wordprocessing.SpacingBetweenLines(
+            Before = StringValue "0",
+            After = StringValue "0",
+            Line = StringValue "1",
+            LineRule = EnumValue Wordprocessing.LineSpacingRuleValues.Exact
+        )
+    ]
 
 // ─── Block / table emission ──────────────────────────────────────
 
@@ -704,7 +707,7 @@ and private emitTable (ctx: EmitContext) (table: TableModel) : OpenXmlElement =
             // paragraph.
             match tc.LastChild with
             | :? Wordprocessing.Paragraph -> ()
-            | _ -> tc.AppendChild(Wordprocessing.Paragraph()) |> ignore
+            | _ -> tc.AppendChild(markedParagraph ctx Import.CellEndBookmark []) |> ignore
 
             tr.AppendChild tc |> ignore
 
@@ -743,11 +746,8 @@ let private emitSection (ctx: EmitContext) (body: Wordprocessing.Body) (section:
         | :? Wordprocessing.Paragraph as p when not section.Blocks.IsEmpty ->
             (ensureParagraphProperties p).AppendChild sectPr |> ignore
         | _ ->
-            let props = Wordprocessing.ParagraphProperties()
-            props.AppendChild sectPr |> ignore
-            let breakParagraph = Wordprocessing.Paragraph()
-            breakParagraph.AppendChild props |> ignore
-            body.AppendChild breakParagraph |> ignore
+            body.AppendChild(markedParagraph ctx Import.SectionBreakBookmark [ sectPr ])
+            |> ignore
 
 let private emitStyles (doc: WordprocessingDocument) (model: DocModel) =
     match model.Styles.RawXml with
@@ -818,7 +818,7 @@ let private toStreamCore (model: DocModel) (stream: Stream) : unit =
     let ctx = {
         NextRevisionId = 1
         NextFigureOrdinal = 1
-        NextSeparatorOrdinal = 1
+        NextMarkOrdinal = 1
         MainPart = main
     }
 

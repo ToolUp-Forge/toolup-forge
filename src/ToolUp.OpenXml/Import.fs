@@ -17,8 +17,8 @@
 /// Deliberately not reported: spec noise with no document content —
 /// `w:proofErr` spell-check markers, `w:lastRenderedPageBreak`
 /// pagination hints, `w:bookmarkEnd` (each bookmark is reported
-/// once, at its `w:bookmarkStart`), and the separator `Emit` writes
-/// between two tables, which is not a block of the document.
+/// once, at its `w:bookmarkStart`), and the paragraphs `Emit` adds
+/// for the format's sake, which are not blocks of the document.
 module ToolUp.OpenXml.Import
 
 open System
@@ -225,14 +225,13 @@ let private numberingReference (pPr: Wordprocessing.ParagraphProperties) : Numbe
 
                 { NumberingId = id; Level = level })
 
-/// Import one `w:p`: the paragraph model, its numbering reference
-/// (for list-item classification), and the `w:sectPr` if this
-/// paragraph is a section break.
+/// Import one `w:p`: the paragraph model and its numbering reference
+/// (for list-item classification).
 let private importParagraph
     (residue: ResizeArray<ResidueEntry>)
     (locationPrefix: string)
     (p: Wordprocessing.Paragraph)
-    : ParagraphModel * NumberingRef option * Wordprocessing.SectionProperties option =
+    : ParagraphModel * NumberingRef option =
     let pPr = p.ParagraphProperties
 
     let styleId =
@@ -314,14 +313,9 @@ let private importParagraph
         CommentIds = List.ofSeq commentIds
     }
 
-    let sectPr =
-        match pPr with
-        | null -> None
-        | props -> Option.ofObj props.SectionProperties
+    paragraph, numberingReference pPr
 
-    paragraph, numberingReference pPr, sectPr
-
-// ─── The separator between two tables ────────────────────────────
+// ─── The paragraphs the writer adds ──────────────────────────────
 
 /// Names the bookmark that marks the separator paragraph `Emit` writes
 /// between two tables; a number follows, because Word keeps one
@@ -333,26 +327,74 @@ let private importParagraph
 [<Literal>]
 let internal TableSeparatorBookmark = "_TuTableSeparator"
 
-/// The separator as written, or as Word saved it. It is dropped only
-/// where `Emit` would write it again: directly between two tables,
-/// with nothing of the document in it. One that somebody has since
-/// typed into, given a section break or marked as a tracked change
-/// imports as a paragraph, and so does one that something other than
-/// a table now stands beside.
-let private isTableSeparator (p: Wordprocessing.Paragraph) : bool =
+/// Marks, in the same way, the paragraph `Emit` closes a table cell
+/// with where the cell's blocks do not end in one.
+[<Literal>]
+let internal CellEndBookmark = "_TuCellEnd"
+
+/// Marks, in the same way, the paragraph `Emit` puts a section break
+/// on where the section's blocks do not end in one.
+[<Literal>]
+let internal SectionBreakBookmark = "_TuSectionBreak"
+
+/// Whether a paragraph carries this mark and nothing of the document,
+/// as written or as Word saved it. `ownProperties` says whether its
+/// properties are still the writer's.
+///
+/// Each of the three below is dropped only where `Emit` would write it
+/// again. One that somebody has since typed into or marked as a tracked
+/// change imports as a paragraph, and so does one that stands elsewhere
+/// now.
+let private holdsOnlyMark
+    (mark: string)
+    (ownProperties: Wordprocessing.ParagraphProperties -> bool)
+    (p: Wordprocessing.Paragraph)
+    : bool =
     let marked (bookmark: Wordprocessing.BookmarkStart) =
         stringValue bookmark.Name
-        |> Option.exists (fun name -> name.StartsWith(TableSeparatorBookmark, StringComparison.Ordinal))
+        |> Option.exists (fun name -> name.StartsWith(mark, StringComparison.Ordinal))
 
-    p.PreviousSibling() :? Wordprocessing.Table
-    && p.NextSibling() :? Wordprocessing.Table
-    && p.Elements<Wordprocessing.BookmarkStart>() |> Seq.exists marked
+    p.Elements<Wordprocessing.BookmarkStart>() |> Seq.exists marked
     && p.ChildElements
        |> Seq.forall (function
-           | :? Wordprocessing.ParagraphProperties as props ->
-               isNull props.SectionProperties && (paragraphMarkRevision props).IsNone
+           | :? Wordprocessing.ParagraphProperties as props -> ownProperties props
            | :? Wordprocessing.BookmarkStart as bookmark -> marked bookmark
            | other -> other :? Wordprocessing.BookmarkEnd)
+
+/// The section break a paragraph carries, if it does.
+let private sectionBreakOf (p: Wordprocessing.Paragraph) : Wordprocessing.SectionProperties option =
+    p.ParagraphProperties
+    |> Option.ofObj
+    |> Option.bind (fun props -> Option.ofObj props.SectionProperties)
+
+/// The separator: directly between two tables, with no section break
+/// and no tracked change on its mark. Word may have rewritten the rest
+/// of its properties.
+let private isTableSeparator (p: Wordprocessing.Paragraph) : bool =
+    p.PreviousSibling() :? Wordprocessing.Table
+    && p.NextSibling() :? Wordprocessing.Table
+    && p
+       |> holdsOnlyMark TableSeparatorBookmark (fun props ->
+           isNull props.SectionProperties && (paragraphMarkRevision props).IsNone)
+
+/// The end of a cell: the cell's last element, behind something other
+/// than a paragraph, and with no properties.
+let private isCellEnd (p: Wordprocessing.Paragraph) : bool =
+    p.Parent :? Wordprocessing.TableCell
+    && isNull (p.NextSibling())
+    && not (p.PreviousSibling() :? Wordprocessing.Paragraph)
+    && p |> holdsOnlyMark CellEndBookmark (fun props -> not props.HasChildren)
+
+/// The section break: the break is its only property, and no paragraph
+/// of the same section stands before it. Where one does, dropping this
+/// one would move the break onto that one.
+let private isSectionBreak (p: Wordprocessing.Paragraph) : bool =
+    (sectionBreakOf p).IsSome
+    && (match p.PreviousSibling() with
+        | :? Wordprocessing.Paragraph as before -> (sectionBreakOf before).IsSome
+        | _ -> true)
+    && p
+       |> holdsOnlyMark SectionBreakBookmark (fun props -> props.ChildElements.Count = 1)
 
 // ─── Block / table import (mutually recursive via cells) ─────────
 
@@ -388,8 +430,7 @@ let rec private importTable
                         | other ->
                             let blockLocation = sprintf "%s, block %d" cellLocation (blocks.Count + 1)
 
-                            importBlockElement residue blockLocation other
-                            |> Option.iter (fun (block, _) -> blocks.Add block)
+                            importBlockElement residue blockLocation other |> Option.iter blocks.Add
 
                     cells.Add {
                         Blocks = List.ofSeq blocks
@@ -421,22 +462,20 @@ let rec private importTable
         RawGrid = rawGrid
     }
 
-/// Classify one body-level (or cell-level) element. Returns the
-/// block plus the `w:sectPr` when the element was a section-break
-/// paragraph; `None` for elements that produce no block (the
-/// body-level `w:sectPr`, handled by the caller, and the separator
-/// between two tables).
+/// Classify one body-level (or cell-level) element. `None` for the
+/// elements that produce no block: the body-level `w:sectPr`, handled
+/// by the caller, and the paragraphs the writer adds.
 and private importBlockElement
     (residue: ResizeArray<ResidueEntry>)
     (location: string)
     (el: OpenXmlElement)
-    : (Block * Wordprocessing.SectionProperties option) option =
+    : Block option =
     match el with
-    | :? Wordprocessing.Paragraph as p when isTableSeparator p -> None
+    | :? Wordprocessing.Paragraph as p when isTableSeparator p || isCellEnd p || isSectionBreak p -> None
     | :? Wordprocessing.Paragraph as p ->
-        let paragraph, numbering, sectPr = importParagraph residue location p
-        Some(Block.classify numbering paragraph, sectPr)
-    | :? Wordprocessing.Table as t -> Some(Table(importTable residue location t), None)
+        let paragraph, numbering = importParagraph residue location p
+        Some(Block.classify numbering paragraph)
+    | :? Wordprocessing.Table as t -> Some(Table(importTable residue location t))
     | :? Wordprocessing.SectionProperties -> None
     | other ->
         residue.Add {
@@ -446,7 +485,7 @@ and private importBlockElement
             Disposition = CarriedOpaque
         }
 
-        Some(OpaqueBlock other.OuterXml, None)
+        Some(OpaqueBlock other.OuterXml)
 
 // ─── Part imports ────────────────────────────────────────────────
 
@@ -575,12 +614,13 @@ let fromStream (stream: Stream) : ImportedDocument =
             let location =
                 sprintf "section %d, block %d" (sections.Count + 1) (blocks.Count + 1)
 
-            match importBlockElement residue location el with
-            | Some(block, Some sectPr) ->
-                blocks.Add block
-                closeSection (Some sectPr.OuterXml)
-            | Some(block, None) -> blocks.Add block
-            | None -> ()
+            importBlockElement residue location el |> Option.iter blocks.Add
+
+            match el with
+            | :? Wordprocessing.Paragraph as p ->
+                sectionBreakOf p
+                |> Option.iter (fun sectPr -> closeSection (Some sectPr.OuterXml))
+            | _ -> ()
 
     if blocks.Count > 0 || sections.Count = 0 then
         closeSection None

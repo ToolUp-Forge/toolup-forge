@@ -20,6 +20,7 @@
         <Compile Include="InProcess\ImportTests.fs" />
         <Compile Include="InProcess\RoundTripTests.fs" />
         <Compile Include="InProcess\AdjacentTablesTests.fs" />
+        <Compile Include="InProcess\WriterParagraphsTests.fs" />
         <Compile Include="InProcess\CustomPartTests.fs" />
         <Compile Include="InProcess\RevisionTests.fs" />
         <!-- Figure emission (raster + native SVG), the

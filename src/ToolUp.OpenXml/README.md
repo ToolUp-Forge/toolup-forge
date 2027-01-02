@@ -99,8 +99,8 @@ line — naming every element outside the model's vocabulary:
 
 Spec noise with no document content (`w:proofErr`, `w:lastRenderedPageBreak`,
 `w:bookmarkEnd` — each bookmark is reported once at its start marker) is
-deliberately not reported. Neither is the separator the writer puts between two tables
-(see *Two tables in a row* below).
+deliberately not reported. Neither are the paragraphs the writer adds
+(see *Two tables in a row* and *Cells and sections that do not end in a paragraph* below).
 
 ## Tracked changes
 
@@ -133,9 +133,22 @@ given, and returns every other empty paragraph as before. A separator that someb
 into, given a section break, or marked as a tracked change imports as a paragraph, as does one
 that no longer stands directly between two tables.
 
-The writer adds two other paragraphs, and these do read back as blocks: the one that closes a
-table cell whose last block is not a paragraph, and the one that carries the section break of
-a section, other than the last, whose last block is not a paragraph.
+## Cells and sections that do not end in a paragraph
+
+The format requires a table cell to end in a paragraph, and keeps the break of every section
+but the last on a paragraph. So where the blocks of a cell, or of a section other than the
+last, do not end in one, `Emit` adds an empty paragraph: after a table or an `OpaqueBlock`,
+and in a cell or section with no blocks. There is nothing to pass and nothing to add.
+
+Each holds a bookmark, `_TuCellEnd` or `_TuSectionBreak` and a number, and `Import` drops it
+as it drops the separator above, so the document reads back as the blocks it was given, in the
+sections it was given, also after Word has saved it. Where the blocks do end in a paragraph
+the writer adds none, and that paragraph is always returned, an empty one included.
+
+An added paragraph that now holds something of the document imports as a paragraph: text, a
+property of its own, a comment, another bookmark, or a tracked change on its mark. So does one
+that no longer stands where the writer would add it. A package written before these marks
+existed has none, and its added paragraphs still read back as empty paragraphs.
 
 ## Documented edges
 

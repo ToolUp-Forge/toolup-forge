@@ -14,6 +14,7 @@ let private registeredTests =
         ImportTests.tests
         RoundTripTests.tests
         AdjacentTablesTests.tests
+        WriterParagraphsTests.tests
         CustomPartTests.tests
         RevisionTests.tests
         FigureTests.tests
