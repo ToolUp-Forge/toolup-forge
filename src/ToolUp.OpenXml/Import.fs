@@ -24,7 +24,6 @@ module ToolUp.OpenXml.Import
 open System
 open System.IO
 open System.Text
-open System.Text.RegularExpressions
 open DocumentFormat.OpenXml
 open DocumentFormat.OpenXml.Packaging
 
