@@ -805,3 +805,12 @@ ToolUp.AI.Icons (class)
 ToolUp.AI.Icons.aiAssistant : Fable.React.ReactElement { get }
 ToolUp.AI.Icons.aiSettings : Fable.React.ReactElement { get }
 ToolUp.AI.Icons.chat : Fable.React.ReactElement { get }
+ToolUp.AI.ModelledPreviewBadge (class)
+ToolUp.AI.ModelledPreviewBadge..ctor(System.String, System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Collections.FSharpList`1[System.String], System.Int32)
+ToolUp.AI.ModelledPreviewBadge.Label : System.String { get }
+ToolUp.AI.ModelledPreviewBadge.PreviewCount : System.Int32 { get }
+ToolUp.AI.ModelledPreviewBadge.References : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.AI.ModelledPreviewBadge.RunModes : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.AI.ModelledPreviewBadge.Title : System.String { get }
+ToolUp.AI.ModelledPreviewBadgeModule (class)
+ToolUp.AI.ModelledPreviewBadgeModule.tryOfVerification(Microsoft.FSharp.Core.FSharpOption`1[ToolUp.AI.AnswerVerification]) : Microsoft.FSharp.Core.FSharpOption`1[ToolUp.AI.ModelledPreviewBadge]

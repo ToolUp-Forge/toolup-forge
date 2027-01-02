@@ -148,3 +148,58 @@ module AnswerProvenanceBadge =
                     DocumentAttributedCount = docCount
                     FactOrCalculationCount = factOrCalcCount
                 }
+
+/// Badge model derived from an assistant message's `AnswerVerification` when
+/// at least one verified figure came from a preview model run
+/// (`"extendedPreview"` or `"refitPreview"`).
+type ModelledPreviewBadge = {
+    /// Visible badge label naming the preview count and run mode(s).
+    Label: string
+    /// Hover tooltip detailing the preview run mode(s) and cited references.
+    Title: string
+    /// Distinct preview run-mode codes in answer order.
+    RunModes: string list
+    /// Distinct `mfact:` references backing preview figures in answer order.
+    References: string list
+    /// Number of verified preview modelled figures in the message.
+    PreviewCount: int
+}
+
+/// Helpers for deriving preview-model-output badge content from `AnswerVerification`.
+[<RequireQualifiedAccess>]
+module ModelledPreviewBadge =
+    /// Return the preview-model-output badge data when `verification` contains
+    /// at least one verified preview modelled figure (`"extendedPreview"` or
+    /// `"refitPreview"`); `None` for approved (`"promoted"` / `"frozen"`) or
+    /// non-modelled figures.
+    let tryOfVerification (verification: AnswerVerification option) : ModelledPreviewBadge option =
+        match verification with
+        | None -> None
+        | Some v ->
+            let previews = AnswerVerification.previewModelled v
+
+            if List.isEmpty previews then
+                None
+            else
+                let count = previews.Length
+                let modes = AnswerVerification.previewModelledRunModes v
+
+                let refs =
+                    previews |> List.map (fun (_, reference, _) -> reference) |> List.distinct
+
+                let modesJoined = String.concat ", " modes
+
+                let label =
+                    if count = 1 then
+                        $"Includes preview model output (1 figure: {modesJoined})"
+                    else
+                        $"Includes preview model output ({count} figures: {modesJoined})"
+
+                Some {
+                    Label = label
+                    Title =
+                        $"Verified against unapproved preview model run ({modesJoined}); not yet promoted or frozen."
+                    RunModes = modes
+                    References = refs
+                    PreviewCount = count
+                }

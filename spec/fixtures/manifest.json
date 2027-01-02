@@ -3,7 +3,7 @@
   "formatVersion": 1,
   "profile": "server-app-host",
   "profileKind": "vocabulary",
-  "profileVersion": "8.26",
+  "profileVersion": "8.27",
   "registry": "../registry.json",
   "conformanceFamilies": [
     "document",
@@ -3639,6 +3639,40 @@
       "reject": "modelled-fact-tools-without-tier",
       "detect": "profile",
       "description": "A modelledFacts node giving the assistant its tools over the ai layer in a composition whose FactStore setting composes no fact tier (section P4.121): there is no disclosure gate to judge the records the tools read. The same node with assistantTools absent, keeping its store alone, stands here."
+    },
+    {
+      "id": "profile-server-app-host/modelled-facts-run-modes",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "round-trip",
+      "file": "profile-server-app-host/modelled-facts-run-modes.json",
+      "sha256": "b852a6a01fe725a291c50305e90b013106e87ddc08853f7e70c6e0edebf51e12",
+      "description": "A modelledFacts node (8.27, section P3.27) keeping its store on the default blob backend without assistant tools and declaring both surface run-mode overrides (section P2.38): narrativeRunModes set to includingPreviews (opting published narratives into preview model runs alongside approved outputs) and assistantRunModes set to approvedOnly (restricting the chat answer gate to promoted and frozen outputs). Synthetic."
+    },
+    {
+      "id": "profile-server-app-host/reject-modelled-facts-unknown-narrative-run-modes",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-modelled-facts-unknown-narrative-run-modes.json",
+      "sha256": "18547c8d4b512d9f5e7b8aa16528a20da0367b4a449d2e7cee774236efc313c4",
+      "reject": "token-unregistered",
+      "detect": "profile",
+      "description": "A modelledFacts node whose narrativeRunModes is draftOnly, outside section P2.38's closed vocabulary of approvedOnly and includingPreviews. The ai layer and the fact tier are composed, so the vector exhibits this class alone."
+    },
+    {
+      "id": "profile-server-app-host/reject-modelled-facts-unknown-assistant-run-modes",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-modelled-facts-unknown-assistant-run-modes.json",
+      "sha256": "5ede794df4f72fdfaba72312fe7af0ddb17bc7085af328ded035aef509121479",
+      "reject": "token-unregistered",
+      "detect": "profile",
+      "description": "A modelledFacts node whose assistantRunModes is draftOnly, outside section P2.38's closed vocabulary of approvedOnly and includingPreviews. The ai layer and the fact tier are composed, so the vector exhibits this class alone."
     },
     {
       "id": "profile-server-app-host/environment-every-demand",

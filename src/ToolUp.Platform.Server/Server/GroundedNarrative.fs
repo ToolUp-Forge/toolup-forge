@@ -85,6 +85,22 @@ type IScopedCitableReferenceKind =
         scope: ResolvedScope * principal: string * surface: FactEgressSurface * referenceId: string ->
             Async<CitableReferenceResolution>
 
+/// Optional role on an `IScopedCitableReferenceKind` whose current references
+/// carry the model run mode (`"promoted"`, `"frozen"`, `"extendedPreview"` or
+/// `"refitPreview"`) that produced them, so a reader such as the chat answer
+/// gate records the run mode on its verdict.
+///
+/// GP 12 audit: identity by value (strings and records), async at the
+/// boundary, no callbacks, no state between calls.
+type IModelledCitableReferenceKind =
+    /// Resolve one reference id (the part after the `:`) for `principal` in
+    /// `scope`, judged for disclosure and admitted run modes at `surface`,
+    /// returning the resolution alongside the record's run-mode code when
+    /// current.
+    abstract ResolveWithRunModeIn:
+        scope: ResolvedScope * principal: string * surface: FactEgressSurface * referenceId: string ->
+            Async<CitableReferenceResolution * string option>
+
 /// The names an authorised calculation is known by on both
 /// sides of the seam. The fact tier declares the calculations, computes them
 /// (the `calculate` tool) and re-derives every `calc:` reference at its gate;

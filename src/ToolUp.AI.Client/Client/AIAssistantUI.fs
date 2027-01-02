@@ -659,6 +659,24 @@ let private documentAttributedBadge (msg: ConversationMessage) =
             ]
         ]
 
+let private modelledPreviewBadge (msg: ConversationMessage) =
+    match ModelledPreviewBadge.tryOfVerification msg.Verification with
+    | None -> Html.none
+    | Some badge ->
+        Html.div [
+            prop.className "mt-2"
+            prop.children [
+                Html.span [
+                    prop.role "note"
+                    prop.ariaLabel badge.Title
+                    prop.className
+                        "inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-amber-50 text-amber-800 border border-amber-300"
+                    prop.title badge.Title
+                    prop.text badge.Label
+                ]
+            ]
+        ]
+
 let private messageView (msg: ConversationMessage) =
     let isUser = msg.Participant = User
 
@@ -684,6 +702,7 @@ let private messageView (msg: ConversationMessage) =
 
             if not isUser then
                 documentAttributedBadge msg
+                modelledPreviewBadge msg
 
             if not isUser && not msg.RetrievedSources.IsEmpty then
                 ConversationPanel.MessageSources msg.RetrievedSources msg.Content

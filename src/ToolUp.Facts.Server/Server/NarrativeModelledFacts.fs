@@ -30,7 +30,12 @@ open ToolUp.Platform.Compose
 //      classification at the narrative's surface (the row form of the
 //      composed disclosure gate); a gate that cannot judge a row is asked by
 //      id, which knows no modelled fact and withholds it;
-//   4. **at its value** — the stated figure is compared with the record's
+//   4. **against the surface's admitted run modes** — `promoted` and `frozen`
+//      are approved outputs; `extendedPreview` and `refitPreview` are
+//      previews, refused by default on published narratives under
+//      `UnapprovedModelledRunMode` and admitted by default in chat with their
+//      run mode carried on the verdict (`ModelledRunModePolicy`);
+//   5. **at its value** — the stated figure is compared with the record's
 //      value at the precision it is stated to, exactly as a Fact's is.
 //
 // A modelled fact is never superseded: a model re-run is a new vintage with an
@@ -81,6 +86,65 @@ module ModelledFactDisclosure =
                 })
             )
         | _, idForm -> idForm.Check(scope, principal, surface, ids)
+
+/// Which run modes of a published model output (`ModelledFact`) a surface
+/// admits as a verified figure. Approved outputs (`Promoted` and `Frozen`) are
+/// admitted under every policy; preview outputs (`ExtendedPreview` and
+/// `RefitPreview`) are admitted only under `IncludingPreviews`.
+[<RequireQualifiedAccess>]
+type ModelledRunModeAdmission =
+    /// Only approved outputs (`Promoted` and `Frozen`) count as verified;
+    /// preview outputs (`ExtendedPreview` and `RefitPreview`) are refused.
+    | ApprovedOnly
+    /// Both approved outputs (`Promoted` and `Frozen`) and preview outputs
+    /// (`ExtendedPreview` and `RefitPreview`) count as verified.
+    | IncludingPreviews
+
+/// Predicates over `ModelRunMode` and `ModelledRunModeAdmission`.
+[<RequireQualifiedAccess>]
+module ModelledRunModeAdmission =
+
+    /// Whether `mode` is an approved model output (`Promoted` or `Frozen`).
+    let isApproved (mode: ModelRunMode) : bool =
+        match mode with
+        | Promoted
+        | Frozen -> true
+        | ExtendedPreview
+        | RefitPreview -> false
+
+    /// Whether `mode` is a preview model output (`ExtendedPreview` or `RefitPreview`).
+    let isPreview (mode: ModelRunMode) : bool = not (isApproved mode)
+
+    /// Whether `admission` admits a record produced in `mode`.
+    let admits (admission: ModelledRunModeAdmission) (mode: ModelRunMode) : bool =
+        match admission with
+        | ModelledRunModeAdmission.ApprovedOnly -> isApproved mode
+        | ModelledRunModeAdmission.IncludingPreviews -> true
+
+/// Per-surface run-mode admission for published model outputs: what published
+/// narratives (`NarrativeRunModes`) and the chat assistant's answer gate
+/// (`AssistantRunModes`) each admit as a verified figure.
+type ModelledRunModePolicy = {
+    /// Admitted run modes for published narratives (default: `ApprovedOnly`).
+    NarrativeRunModes: ModelledRunModeAdmission
+    /// Admitted run modes for the chat assistant's answer gate (default: `IncludingPreviews`).
+    AssistantRunModes: ModelledRunModeAdmission
+}
+
+/// Defaults for `ModelledRunModePolicy`.
+[<RequireQualifiedAccess>]
+module ModelledRunModePolicy =
+
+    /// Published narratives admit approved outputs (`Promoted` and `Frozen`)
+    /// only; the chat assistant admits previews too, carrying the run mode on
+    /// its verdict.
+    let defaults: ModelledRunModePolicy = {
+        NarrativeRunModes = ModelledRunModeAdmission.ApprovedOnly
+        AssistantRunModes = ModelledRunModeAdmission.IncludingPreviews
+    }
+
+type internal IModelledFactCitationRunModes =
+    abstract AdmittedRunModes: ModelledRunModeAdmission
 
 /// Why an `mfact:` reference does not resolve. Each case names what to repair.
 [<RequireQualifiedAccess>]
@@ -323,9 +387,13 @@ module ModelledFactCitation =
         | ModelledFactCitationRefused _ -> CitableReferenceUnresolved
 
     /// The `mfact:` reference kind over `store`, judging every record it
-    /// re-reads through `disclosure`. `FactsCompose` adds it to the grounding
-    /// gate's kinds whenever an `IModelledFactStore` is composed.
-    let kind (store: IModelledFactStore) (disclosure: IFactDisclosureGate) : IModelledFactCitationKind =
+    /// re-reads through `disclosure` and admitting `admission` run modes at
+    /// the narrative grounding gate.
+    let kindWithRunModes
+        (admission: ModelledRunModeAdmission)
+        (store: IModelledFactStore)
+        (disclosure: IFactDisclosureGate)
+        : IModelledFactCitationKind =
         { new IModelledFactCitationKind with
             member _.Kind = ReferenceKind
 
@@ -333,30 +401,65 @@ module ModelledFactCitation =
 
             member _.Recheck(scope, principal, surface, referenceId) =
                 recheck store disclosure scope principal surface referenceId
+          interface IModelledFactCitationRunModes with
+              member _.AdmittedRunModes = admission
         }
 
+    /// The `mfact:` reference kind over `store` with the default narrative
+    /// run-mode admission (`ModelledRunModeAdmission.ApprovedOnly`), judging
+    /// every record it re-reads through `disclosure`.
+    let kind (store: IModelledFactStore) (disclosure: IFactDisclosureGate) : IModelledFactCitationKind =
+        kindWithRunModes ModelledRunModePolicy.defaults.NarrativeRunModes store disclosure
+
     /// The `mfact:` reference kind a reader holding a resolved scope asks (the
-    /// assistant's answer gate), over what a deployment composed: each
-    /// reference re-read by `recheck` in that scope at the surface named, and
-    /// a record that holds rendered under `registry` (`resolution`). The plain
+    /// assistant's answer gate), over what a deployment composed and admitting
+    /// `admission` run modes: each reference is re-read by `recheck` in that
+    /// scope at the surface named, refused as `CitableReferenceUnresolved`
+    /// when `admission` refuses its run mode, and otherwise rendered under
+    /// `registry` (`resolution`) alongside its run-mode wire code. The plain
     /// `Resolve` answers `CitableReferenceUnresolved`. Without a modelled fact
     /// store or a disclosure gate every reference is unresolved, so it admits
     /// no figure.
-    let composed
+    let composedWithRunModes
+        (admission: ModelledRunModeAdmission)
         (store: IModelledFactStore option)
         (disclosure: IFactDisclosureGate option)
         (registry: Grounding.IMetricRegistry option)
         : IScopedCitableReferenceKind =
+        let resolveModelled scope principal surface referenceId = async {
+            match store, disclosure with
+            | Some store, Some disclosure ->
+                let! check = recheck store disclosure scope principal surface referenceId
+
+                match check with
+                | ModelledFactCitationHolds fact when not (ModelledRunModeAdmission.admits admission fact.Model.RunMode) ->
+                    return CitableReferenceUnresolved, None
+                | ModelledFactCitationHolds fact ->
+                    return resolution registry check, Some(ModelRunMode.code fact.Model.RunMode)
+                | _ -> return resolution registry check, None
+            | _ -> return CitableReferenceUnresolved, None
+        }
+
         { new IScopedCitableReferenceKind with
             member _.Kind = ReferenceKind
 
             member _.Resolve(_, _, _) = async { return CitableReferenceUnresolved }
 
             member _.ResolveIn(scope, principal, surface, referenceId) = async {
-                match store, disclosure with
-                | Some store, Some disclosure ->
-                    let! check = recheck store disclosure scope principal surface referenceId
-                    return resolution registry check
-                | _ -> return CitableReferenceUnresolved
+                let! resolved, _ = resolveModelled scope principal surface referenceId
+                return resolved
             }
+          interface IModelledCitableReferenceKind with
+              member _.ResolveWithRunModeIn(scope, principal, surface, referenceId) =
+                  resolveModelled scope principal surface referenceId
         }
+
+    /// The `mfact:` reference kind a reader holding a resolved scope asks (the
+    /// assistant's answer gate) under the default assistant run-mode admission
+    /// (`ModelledRunModeAdmission.IncludingPreviews`).
+    let composed
+        (store: IModelledFactStore option)
+        (disclosure: IFactDisclosureGate option)
+        (registry: Grounding.IMetricRegistry option)
+        : IScopedCitableReferenceKind =
+        composedWithRunModes ModelledRunModePolicy.defaults.AssistantRunModes store disclosure registry

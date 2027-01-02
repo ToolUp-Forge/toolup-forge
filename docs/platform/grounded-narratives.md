@@ -830,7 +830,14 @@ kind nobody registered. The gate reads every `mfact:` reference again, as it rea
 3. **Through the one disclosure predicate.** The record's own classification is judged at the
    narrative's surface by the composed disclosure gate's row form. A gate that cannot judge a row is
    asked by id, which knows no modelled fact and withholds it.
-4. **At its value.** The stated figure is compared at the precision it is stated to, as a Fact's is,
+4. **Against the surface's admitted run modes.** `promoted` and `frozen` are approved outputs;
+   `extendedPreview` and `refitPreview` are previews. By default (`ModelledRunModePolicy.defaults`),
+   a published narrative admits approved outputs only, and a preview cited there is refused under
+   `GroundingOffenceReason.UnapprovedModelledRunMode(reference, runMode)` (and withheld by
+   `ICitationDisclosureGate` at commit and retrieval). A composition that wants published narratives
+   to cite preview runs opts in explicitly with `FactsCompose.withModelledRunModes` (or
+   `"narrativeRunModes": "includingPreviews"` on the composition profile's `modelledFacts` node).
+5. **At its value.** The stated figure is compared at the precision it is stated to, as a Fact's is,
    so "1.25m" for 1,248,300 passes and "1.3m" is refused as misstated.
 
 A modelled fact is never superseded: a model re-run is a new vintage with an id of its own.

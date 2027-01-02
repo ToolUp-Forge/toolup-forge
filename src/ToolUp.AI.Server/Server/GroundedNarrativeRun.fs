@@ -993,6 +993,7 @@ module GroundedRepair =
         | UnregisteredReferenceKind _ -> "a figure citing an unknown kind of reference"
         | IncompleteForecast _ -> "a forecast not stated with its label, period and accuracy"
         | KnowledgeGroundsNoFigure _ -> "a figure that cites a document rather than a recorded fact"
+        | UnapprovedModelledRunMode _ -> "a figure from a preview model run where only approved outputs are published"
 
     /// The note a report published with withheld claims carries: each
     /// withheld claim's place (the section by its heading, the kind of unit

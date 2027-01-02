@@ -1,6 +1,6 @@
 # forge composition profile
 
-This folder publishes **forge's composition profile**, `server-app-host` 8.26: the vocabulary a composition carries when
+This folder publishes **forge's composition profile**, `server-app-host` 8.27: the vocabulary a composition carries when
 forge is the evaluator it reduces to. It is a profile of the
 [App-composition wire specification](https://github.com/Fuaran-Build/fuaran-app-composition-specification), format
 version 1, which registers it in its §8.5 and names this folder as its home. forge is the evaluator Fuaran app
@@ -131,6 +131,11 @@ stating that `ToolUp.KnowledgeStores.Postgres` satisfies `ReplicaCount > 1` RAG 
 on PostgreSQL alone with zero Redis dependency. Every 8.24 composition is unchanged.
 8.26 lets a deployment address the SMTP sink's recipients in Bcc with `TOOLUP_SMTP_RECIPIENTS`, `to` by default, so no
 recipient of a send reads another's address. No composition changes.
+8.27 lets a `modelledFacts` node declare which run modes each surface admits as verified figures (`narrativeRunModes`,
+`approvedOnly` by default, and `assistantRunModes`, `includingPreviews` by default): `promoted` and `frozen` are
+approved outputs, `extendedPreview` and `refitPreview` are previews, an unapproved preview cited in a published
+narrative is refused by name, and a verified preview figure in chat carries its run mode on the verdict and shows it on
+the surface. Every 8.26 composition is valid at 8.27 under those defaults.
 
 ## Licence
 

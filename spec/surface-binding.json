@@ -1,6 +1,6 @@
 {
   "profile": "server-app-host",
-  "profileVersion": "8.26",
+  "profileVersion": "8.27",
   "note": "forge's binding of the profile's registered tokens to its own composable surface. Not part of the wire format and not normative for any other evaluator: a token is a wire spelling, and this file says which forge type, field or builder each one reduces to. It also names the parts of forge's reflected surface the profile deliberately does not register, each with its reason, so a forge release that grows its surface fails the surface check until the profile either registers the addition or says here why it does not.",
   "bases": {
     "serverApp": { "assembly": "ToolUp.Platform.Server", "type": "ToolUp.Platform.Compose.ServerApp" },
@@ -630,6 +630,45 @@
         "assembly": "ToolUp.Facts.Server",
         "type": "ToolUp.Facts.FactsCompose",
         "member": "withModelledFactTools"
+      },
+      "narrativeRunModes": {
+        "reducesTo": "ModelledRunModePolicy.NarrativeRunModes passed to FactsCompose.withModelledRunModes: approvedOnly is ModelledRunModeAdmission.ApprovedOnly (admitting Promoted and Frozen, refusing ExtendedPreview and RefitPreview under GroundingOffenceReason.UnapprovedModelledRunMode), and includingPreviews is ModelledRunModeAdmission.IncludingPreviews. Absent, ApprovedOnly.",
+        "assembly": "ToolUp.Facts.Server",
+        "type": "ToolUp.Facts.ModelledRunModeAdmission",
+        "absent": "ApprovedOnly",
+        "tokens": {
+          "approvedOnly": "ApprovedOnly",
+          "includingPreviews": "IncludingPreviews"
+        },
+        "field": {
+          "assembly": "ToolUp.Facts.Server",
+          "type": "ToolUp.Facts.ModelledRunModePolicy",
+          "member": "NarrativeRunModes"
+        }
+      },
+      "assistantRunModes": {
+        "reducesTo": "ModelledRunModePolicy.AssistantRunModes passed to FactsCompose.withModelledRunModes: includingPreviews is ModelledRunModeAdmission.IncludingPreviews (verifying preview runs too and carrying the run mode on AdmissionClass.ModelledReference), and approvedOnly is ModelledRunModeAdmission.ApprovedOnly (refusing preview runs as CitableReferenceUnresolved). Absent, IncludingPreviews.",
+        "assembly": "ToolUp.Facts.Server",
+        "type": "ToolUp.Facts.ModelledRunModeAdmission",
+        "absent": "IncludingPreviews",
+        "tokens": {
+          "approvedOnly": "ApprovedOnly",
+          "includingPreviews": "IncludingPreviews"
+        },
+        "field": {
+          "assembly": "ToolUp.Facts.Server",
+          "type": "ToolUp.Facts.ModelledRunModePolicy",
+          "member": "AssistantRunModes"
+        }
+      }
+    },
+    "runModes": {
+      "assembly": "ToolUp.Facts.Server",
+      "type": "ToolUp.Facts.ModelledRunModePolicy",
+      "builder": {
+        "assembly": "ToolUp.Facts.Server",
+        "type": "ToolUp.Facts.FactsCompose",
+        "member": "withModelledRunModes"
       }
     },
     "compose": [

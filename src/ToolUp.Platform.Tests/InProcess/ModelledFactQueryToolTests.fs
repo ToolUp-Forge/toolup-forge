@@ -589,9 +589,10 @@ let private answerGateTests =
             Expect.equal
                 (stated.Numbers |> List.map (fun n -> n.Verdict, n.AdmittedBy))
                 [
-                    ToolUp.AI.NumberVerified, Some(ToolUp.AI.CitableReference(ModelledFactCitation.reference fact))
+                    ToolUp.AI.NumberVerified,
+                    Some(ToolUp.AI.ModelledReference(ModelledFactCitation.reference fact, "promoted"))
                 ]
-                "verified against the record its reference names"
+                "verified against the record its reference names, carrying its run mode"
 
             let misstated = verdictOn sp scope "The model puts revenue at 1,300,000."
             Expect.equal misstated.Verified 0 "a figure the record does not hold is unverified"
@@ -691,6 +692,100 @@ let private answerGateTests =
                 |> Async.RunSynchronously
 
             Expect.isEmpty resolved "no store, nothing to verify against"
+        }
+
+        test
+            "by default chat verifies promoted, frozen, extendedPreview and refitPreview, naming each run mode on the verdict" {
+            for mode in [ Promoted; Frozen; ExtendedPreview; RefitPreview ] do
+                let sp =
+                    servicesOf (
+                        factTier
+                        |> FactsCompose.withModelledFactStore
+                        |> FactsCompose.withModelledFactTools
+                    )
+
+                let scope = TestScope.resolved (newScope ())
+                let code = ModelRunMode.code mode
+
+                let fact =
+                    publishInto sp scope [ modelled "s1" "revenue" 0 1_248_300m (model "shop-response" "2026-07" mode) ]
+                    |> List.exactlyOne
+
+                let stated = verdictOn sp scope "The model puts revenue at 1,248,300."
+
+                Expect.equal
+                    (stated.Numbers |> List.map (fun n -> n.Verdict, n.AdmittedBy))
+                    [
+                        ToolUp.AI.NumberVerified,
+                        Some(ToolUp.AI.ModelledReference(ModelledFactCitation.reference fact, code))
+                    ]
+                    $"chat default verifies {code} and carries the run mode"
+
+                let isPreview = mode = ExtendedPreview || mode = RefitPreview
+
+                Expect.equal
+                    (ToolUp.AI.AnswerVerification.hasPreviewModelled stated)
+                    isPreview
+                    $"preview flag matches {code}"
+
+                Expect.equal
+                    (ToolUp.AI.AnswerVerification.previewModelledRunModes stated)
+                    (if isPreview then [ code ] else [])
+                    $"preview run modes list for {code}"
+        }
+
+        test
+            "when AssistantRunModes is ApprovedOnly, chat verifies promoted and frozen and refuses extendedPreview and refitPreview" {
+            let approvedOnlyApp =
+                factTier
+                |> FactsCompose.withModelledFactStore
+                |> FactsCompose.withModelledFactTools
+                |> FactsCompose.withModelledRunModes {
+                    ModelledRunModePolicy.defaults with
+                        AssistantRunModes = ModelledRunModeAdmission.ApprovedOnly
+                }
+
+            for mode in [ Promoted; Frozen ] do
+                let sp = servicesOf approvedOnlyApp
+                let scope = TestScope.resolved (newScope ())
+                let code = ModelRunMode.code mode
+
+                let fact =
+                    publishInto sp scope [ modelled "s1" "revenue" 0 1_248_300m (model "shop-response" "2026-07" mode) ]
+                    |> List.exactlyOne
+
+                let stated = verdictOn sp scope "The model puts revenue at 1,248,300."
+
+                Expect.equal
+                    (stated.Numbers |> List.map (fun n -> n.Verdict, n.AdmittedBy))
+                    [
+                        ToolUp.AI.NumberVerified,
+                        Some(ToolUp.AI.ModelledReference(ModelledFactCitation.reference fact, code))
+                    ]
+                    $"approved mode {code} still verifies under ApprovedOnly"
+
+            for mode in [ ExtendedPreview; RefitPreview ] do
+                let sp = servicesOf approvedOnlyApp
+                let scope = TestScope.resolved (newScope ())
+                let code = ModelRunMode.code mode
+
+                let fact =
+                    publishInto sp scope [ modelled "s1" "revenue" 0 1_248_300m (model "shop-response" "2026-07" mode) ]
+                    |> List.exactlyOne
+
+                let resolved =
+                    ToolUp.AI.AnswerVerifier.resolveReferencesIn
+                        (sp.GetServices<ICitableReferenceKind>() |> List.ofSeq)
+                        scope.ScopeId
+                        scope
+                        "reader"
+                        [ ModelledFactCitation.reference fact ]
+                    |> Async.RunSynchronously
+
+                Expect.isEmpty resolved $"preview mode {code} resolves nothing under ApprovedOnly"
+
+                let stated = verdictOn sp scope "The model puts revenue at 1,248,300."
+                Expect.equal stated.Verified 0 $"preview mode {code} is refused under ApprovedOnly"
         }
     ]
 

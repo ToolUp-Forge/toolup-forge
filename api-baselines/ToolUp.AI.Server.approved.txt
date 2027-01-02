@@ -989,9 +989,10 @@ ToolUp.AI.AnswerVerifier+ScopedFact.Inputs : Microsoft.FSharp.Collections.FSharp
 ToolUp.AI.AnswerVerifier+ScopedFact.Metric : System.String { get }
 ToolUp.AI.AnswerVerifier+ScopedFact.Rendering : System.String { get }
 ToolUp.AI.AnswerVerifier+ScopedReference (class)
-ToolUp.AI.AnswerVerifier+ScopedReference..ctor(System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.Decimal])
+ToolUp.AI.AnswerVerifier+ScopedReference..ctor(System.String, Microsoft.FSharp.Collections.FSharpList`1[System.String], Microsoft.FSharp.Core.FSharpOption`1[System.Decimal], Microsoft.FSharp.Core.FSharpOption`1[System.String])
 ToolUp.AI.AnswerVerifier+ScopedReference.Reference : System.String { get }
 ToolUp.AI.AnswerVerifier+ScopedReference.Renderings : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.AI.AnswerVerifier+ScopedReference.RunMode : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
 ToolUp.AI.AnswerVerifier+ScopedReference.Value : Microsoft.FSharp.Core.FSharpOption`1[System.Decimal] { get }
 ToolUp.AI.AnswerVerifier+StrictFactOnlyVerifier (class)
 ToolUp.AI.AnswerVerifier+StrictFactOnlyVerifier..ctor()

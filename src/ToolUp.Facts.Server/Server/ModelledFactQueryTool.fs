@@ -70,7 +70,7 @@ module ModelledFactQueryTool =
     let private runModeDescription =
         "Optional — restrict to one run mode: "
         + (ModelRunMode.all |> List.map ModelRunMode.code |> String.concat ", ")
-        + ". frozen is a stored fit's estimate, extendedPreview and refitPreview are previews, promoted is an approved output."
+        + ". promoted and frozen are approved outputs (frozen is a stored fit's estimate); extendedPreview and refitPreview are previews."
 
     /// The `query_modelled_facts` declaration: a read of published model
     /// outputs, declared `ReadFacts` so the assistant's answer gate reads its
@@ -473,7 +473,12 @@ module ModelledFactQueryTool =
     /// surface as the tools judge it, and rendered as they render it.
     /// `FactsCompose.withModelledFactTools` registers it beside the tools.
     let citationKind (services: IServiceProvider) : ICitableReferenceKind =
-        ModelledFactCitation.composed
+        let policy =
+            ServiceComposition.tryService<ModelledRunModePolicy> services
+            |> Option.defaultValue ModelledRunModePolicy.defaults
+
+        ModelledFactCitation.composedWithRunModes
+            policy.AssistantRunModes
             (ServiceComposition.tryService<IModelledFactStore> services)
             (ServiceComposition.tryService<IFactDisclosureGate> services)
             (ServiceComposition.tryService<Grounding.IMetricRegistry> services)

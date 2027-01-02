@@ -525,16 +525,19 @@ let toolResultStatedCounts (content: string) : GroundingGrammar.NumberMention li
 
 /// A citable reference a tool returned in the turn, as the kind the
 /// deployment registered resolved it: current, with the forms it may be
-/// stated as (its canonical rendering first) and its value when it has one.
+/// stated as (its canonical rendering first), its value when it has one, and
+/// the model run-mode code (`"promoted"`, `"frozen"`, `"extendedPreview"` or
+/// `"refitPreview"`) when it resolved from a published model output (`mfact:`).
 type ScopedReference = {
     Reference: string
     Renderings: string list
     Value: decimal option
+    RunMode: string option
 }
 
 /// Resolve `references` through `kinds`, asking each registered kind by `ask`.
 let private resolveThrough
-    (ask: ICitableReferenceKind -> string -> Async<CitableReferenceResolution>)
+    (ask: ICitableReferenceKind -> string -> Async<CitableReferenceResolution * string option>)
     (kinds: ICitableReferenceKind list)
     (references: string list)
     : Async<ScopedReference list> =
@@ -549,12 +552,13 @@ let private resolveThrough
             | Some registered when kind <> ToolUp.Platform.Narrative.NarrativeCitation.KnowledgeKind ->
                 try
                     match! ask registered (reference.Substring(i + 1)) with
-                    | CitableReferenceCurrent(renderings, value) ->
+                    | CitableReferenceCurrent(renderings, value), runMode ->
                         return
                             Some {
                                 Reference = reference
                                 Renderings = renderings
                                 Value = value
+                                RunMode = runMode
                             }
                     | _ -> return None
                 with _ ->
@@ -584,14 +588,22 @@ let resolveReferences
     (principal: string)
     (references: string list)
     : Async<ScopedReference list> =
-    resolveThrough (fun kind id -> kind.Resolve(scopeId, principal, id)) kinds references
+    resolveThrough
+        (fun kind id -> async {
+            let! resolution = kind.Resolve(scopeId, principal, id)
+            return resolution, None
+        })
+        kinds
+        references
 
 /// `resolveReferences` for a turn whose resolved scope is in hand: a kind read
 /// only under a resolved scope (`IScopedCitableReferenceKind`, a published
 /// model output's `mfact:`) is asked in `scope`, judged at the tool-result
-/// surface the turn's tools disclosed its figures on; every other kind is asked
-/// by `scopeId`, exactly as `resolveReferences` asks it. A withheld reference
-/// resolves nothing, so it admits no figure and puts no rendering in the turn.
+/// surface the turn's tools disclosed its figures on (recording the run mode
+/// when the kind also implements `IModelledCitableReferenceKind`); every other
+/// kind is asked by `scopeId`, exactly as `resolveReferences` asks it. A
+/// withheld or unapproved-run-mode reference resolves nothing, so it admits no
+/// figure and puts no rendering in the turn.
 let resolveReferencesIn
     (kinds: ICitableReferenceKind list)
     (scopeId: string)
@@ -602,8 +614,16 @@ let resolveReferencesIn
     resolveThrough
         (fun kind id ->
             match kind with
-            | :? IScopedCitableReferenceKind as scoped -> scoped.ResolveIn(scope, principal, FactToolResult, id)
-            | plain -> plain.Resolve(scopeId, principal, id))
+            | :? IModelledCitableReferenceKind as modelled ->
+                modelled.ResolveWithRunModeIn(scope, principal, FactToolResult, id)
+            | :? IScopedCitableReferenceKind as scoped -> async {
+                let! resolution = scoped.ResolveIn(scope, principal, FactToolResult, id)
+                return resolution, None
+              }
+            | plain -> async {
+                let! resolution = plain.Resolve(scopeId, principal, id)
+                return resolution, None
+              })
         kinds
         references
 
@@ -1444,7 +1464,9 @@ module NumericFidelity =
 
                 let citableReference () =
                     admittedAs (fun r -> referenceMatch r.Precision r.Value) (fun r number ->
-                        admitted number (CitableReference r.Reference))
+                        match r.RunMode with
+                        | Some runMode -> admitted number (ModelledReference(r.Reference, runMode))
+                        | None -> admitted number (CitableReference r.Reference))
 
                 let comparison () =
                     admittedAs (fun r -> comparisonMatch tok r.Precision r.Value) (fun (kind, _, inputs, _) number -> {

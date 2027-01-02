@@ -380,6 +380,10 @@ type GroundingOffenceReason =
     /// a narrative cites gives context and grounds no number: a figure is
     /// still a Fact's, or an admission's.
     | KnowledgeGroundsNoFigure of reference: string
+    /// A modelled figure (`mfact:`) whose model run mode (`extendedPreview` or
+    /// `refitPreview`) is not admitted on this surface. Carries the cited
+    /// reference and the record's run-mode wire code, never its value.
+    | UnapprovedModelledRunMode of reference: string * runMode: string
 
 /// One refused claim: where it is, the text that made the claim, and why.
 type GroundingOffence = {
@@ -427,6 +431,11 @@ module GroundingOffenceReason =
             sprintf "forecast '%s' is stated without its %s" reference (String.concat " and " missing)
         | KnowledgeGroundsNoFigure reference ->
             sprintf "reference '%s' cites knowledge, which gives context and grounds no figure" reference
+        | UnapprovedModelledRunMode(reference, runMode) ->
+            sprintf
+                "reference '%s' is from a '%s' model run, and this surface admits approved outputs only"
+                reference
+                runMode
 
 module GroundingOffence =
     /// One line per offence: `location: reason — "text"`.

@@ -105,7 +105,8 @@ module NarrativeOffenceClassifier =
         | UnresolvedReference _
         | UnregisteredReferenceKind _ -> NarrativeOffenceClass.MisattributedReference
         | SupersededReference _ -> NarrativeOffenceClass.Superseded
-        | UndisclosableReference _ -> NarrativeOffenceClass.Withheld
+        | UndisclosableReference _
+        | UnapprovedModelledRunMode _ -> NarrativeOffenceClass.Withheld
         | MisstatedValue _
         | IncompleteForecast _ -> NarrativeOffenceClass.MisstatedValue
 
@@ -123,6 +124,8 @@ module NarrativeOffenceClassifier =
         @"forecast '.*?' is stated without its .*?", Some NarrativeOffenceClass.MisstatedValue
         @"reference '.*?' cites knowledge, which gives context and grounds no figure",
         Some NarrativeOffenceClass.UnreferencedNumber
+        @"reference '.*?' is from a '.*?' model run, and this surface admits approved outputs only",
+        Some NarrativeOffenceClass.Withheld
     ]
 
     let private described =

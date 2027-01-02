@@ -366,6 +366,7 @@ ToolUp.AI.AdmissionClass.IsDerivedTotal : System.Boolean { get }
 ToolUp.AI.AdmissionClass.IsDocumentCitation : System.Boolean { get }
 ToolUp.AI.AdmissionClass.IsGroundedValue : System.Boolean { get }
 ToolUp.AI.AdmissionClass.IsInstructionEcho : System.Boolean { get }
+ToolUp.AI.AdmissionClass.IsModelledReference : System.Boolean { get }
 ToolUp.AI.AdmissionClass.IsNotAQuantity : System.Boolean { get }
 ToolUp.AI.AdmissionClass.IsStructuralCount : System.Boolean { get }
 ToolUp.AI.AdmissionClass.IsToolResultCount : System.Boolean { get }
@@ -378,6 +379,9 @@ ToolUp.AI.AdmissionClass+DeclaredComparison (class)
 ToolUp.AI.AdmissionClass+DeclaredComparison.comparison : ToolUp.AI.ComparisonKind { get }
 ToolUp.AI.AdmissionClass+DocumentCitation (class)
 ToolUp.AI.AdmissionClass+DocumentCitation.chunkId : System.String { get }
+ToolUp.AI.AdmissionClass+ModelledReference (class)
+ToolUp.AI.AdmissionClass+ModelledReference.reference : System.String { get }
+ToolUp.AI.AdmissionClass+ModelledReference.runMode : System.String { get }
 ToolUp.AI.AdmissionClass+NotAQuantity (class)
 ToolUp.AI.AdmissionClass+NotAQuantity.form : ToolUp.AI.NonQuantityForm { get }
 ToolUp.AI.AdmissionClass+Tags (class)
@@ -387,6 +391,7 @@ ToolUp.AI.AdmissionClass+Tags.DerivedTotal : System.Int32 (literal)
 ToolUp.AI.AdmissionClass+Tags.DocumentCitation : System.Int32 (literal)
 ToolUp.AI.AdmissionClass+Tags.GroundedValue : System.Int32 (literal)
 ToolUp.AI.AdmissionClass+Tags.InstructionEcho : System.Int32 (literal)
+ToolUp.AI.AdmissionClass+Tags.ModelledReference : System.Int32 (literal)
 ToolUp.AI.AdmissionClass+Tags.NotAQuantity : System.Int32 (literal)
 ToolUp.AI.AdmissionClass+Tags.StructuralCount : System.Int32 (literal)
 ToolUp.AI.AdmissionClass+Tags.ToolResultCount : System.Int32 (literal)
@@ -425,6 +430,10 @@ ToolUp.AI.AnswerVerificationModule (class)
 ToolUp.AI.AnswerVerificationModule.documentAttributed(ToolUp.AI.AnswerVerification) : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.AI.VerifiedNumber]
 ToolUp.AI.AnswerVerificationModule.documentAttributedChunkIds(ToolUp.AI.AnswerVerification) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
 ToolUp.AI.AnswerVerificationModule.hasDocumentAttributed(ToolUp.AI.AnswerVerification) : System.Boolean
+ToolUp.AI.AnswerVerificationModule.hasPreviewModelled(ToolUp.AI.AnswerVerification) : System.Boolean
+ToolUp.AI.AnswerVerificationModule.isPreviewModelRunMode(System.String) : System.Boolean
+ToolUp.AI.AnswerVerificationModule.previewModelled(ToolUp.AI.AnswerVerification) : Microsoft.FSharp.Collections.FSharpList`1[System.Tuple`3[ToolUp.AI.VerifiedNumber, System.String, System.String]]
+ToolUp.AI.AnswerVerificationModule.previewModelledRunModes(ToolUp.AI.AnswerVerification) : Microsoft.FSharp.Collections.FSharpList`1[System.String]
 ToolUp.AI.ApprovalPrompt (class)
 ToolUp.AI.ApprovalPrompt..ctor(System.String, System.String)
 ToolUp.AI.ApprovalPrompt.Detail : System.String { get }

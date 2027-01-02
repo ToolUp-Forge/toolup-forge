@@ -89,6 +89,7 @@ let tests (name: string) (factory: unit -> IAnswerTurnVerifier) =
                             Reference = "model:m1"
                             Renderings = [ "42.5%" ]
                             Value = Some 0.425m
+                            RunMode = None
                         }
                     ]
             }

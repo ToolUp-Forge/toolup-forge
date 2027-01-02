@@ -1940,6 +1940,7 @@ ToolUp.Facts.FactsCompose.withMethods(ToolUp.Facts.MethodProfile, ToolUp.Platfor
 ToolUp.Facts.FactsCompose.withMethods(ToolUp.Facts.MethodProfile, ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp  (obsolete)
 ToolUp.Facts.FactsCompose.withModelledFactStore(ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp
 ToolUp.Facts.FactsCompose.withModelledFactTools(ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp
+ToolUp.Facts.FactsCompose.withModelledRunModes(ToolUp.Facts.ModelledRunModePolicy, ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp
 ToolUp.Facts.FactsCompose.withNarrativeCalculations(ToolUp.Facts.NarrativeCalculations, ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp
 ToolUp.Facts.FactsCompose.withNarrativeCalculations(ToolUp.Facts.NarrativeCalculations, ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp  (obsolete)
 ToolUp.Facts.FactsCompose.withOptions(ToolUp.Facts.FactsComposeOptions, ToolUp.Platform.Compose.ServerApp) : ToolUp.Platform.Compose.ServerApp
@@ -2563,6 +2564,7 @@ ToolUp.Facts.GroundingResolution.GroundingUnresolved : ToolUp.Facts.GroundingRes
 ToolUp.Facts.GroundingResolution.IsGroundingCurrent : System.Boolean { get }
 ToolUp.Facts.GroundingResolution.IsGroundingForecast : System.Boolean { get }
 ToolUp.Facts.GroundingResolution.IsGroundingSuperseded : System.Boolean { get }
+ToolUp.Facts.GroundingResolution.IsGroundingUnapprovedRunMode : System.Boolean { get }
 ToolUp.Facts.GroundingResolution.IsGroundingUnregisteredKind : System.Boolean { get }
 ToolUp.Facts.GroundingResolution.IsGroundingUnresolved : System.Boolean { get }
 ToolUp.Facts.GroundingResolution.IsGroundingWithheld : System.Boolean { get }
@@ -2575,6 +2577,8 @@ ToolUp.Facts.GroundingResolution+GroundingForecast (class)
 ToolUp.Facts.GroundingResolution+GroundingForecast.statement : ToolUp.Facts.ForecastStatement { get }
 ToolUp.Facts.GroundingResolution+GroundingSuperseded (class)
 ToolUp.Facts.GroundingResolution+GroundingSuperseded.supersededBy : Microsoft.FSharp.Core.FSharpOption`1[System.String] { get }
+ToolUp.Facts.GroundingResolution+GroundingUnapprovedRunMode (class)
+ToolUp.Facts.GroundingResolution+GroundingUnapprovedRunMode.runMode : System.String { get }
 ToolUp.Facts.GroundingResolution+GroundingUnregisteredKind (class)
 ToolUp.Facts.GroundingResolution+GroundingUnregisteredKind.kind : System.String { get }
 ToolUp.Facts.GroundingResolution+GroundingWithheld (class)
@@ -2583,6 +2587,7 @@ ToolUp.Facts.GroundingResolution+Tags (class)
 ToolUp.Facts.GroundingResolution+Tags.GroundingCurrent : System.Int32 (literal)
 ToolUp.Facts.GroundingResolution+Tags.GroundingForecast : System.Int32 (literal)
 ToolUp.Facts.GroundingResolution+Tags.GroundingSuperseded : System.Int32 (literal)
+ToolUp.Facts.GroundingResolution+Tags.GroundingUnapprovedRunMode : System.Int32 (literal)
 ToolUp.Facts.GroundingResolution+Tags.GroundingUnregisteredKind : System.Int32 (literal)
 ToolUp.Facts.GroundingResolution+Tags.GroundingUnresolved : System.Int32 (literal)
 ToolUp.Facts.GroundingResolution+Tags.GroundingWithheld : System.Int32 (literal)
@@ -3375,8 +3380,10 @@ ToolUp.Facts.ModelledFactCitation.SubjectAttribute : System.String (literal)
 ToolUp.Facts.ModelledFactCitation.UncertaintyAttribute : System.String (literal)
 ToolUp.Facts.ModelledFactCitation.admission(System.String, System.String, System.String, Fuaran.Facts.ModelledFact) : ToolUp.Facts.CertificateAdmission
 ToolUp.Facts.ModelledFactCitation.composed(Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.IModelledFactStore], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.VectorKnowledgeTypes+IFactDisclosureGate], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Grounding.IMetricRegistry]) : ToolUp.Platform.Compose.IScopedCitableReferenceKind
+ToolUp.Facts.ModelledFactCitation.composedWithRunModes(ToolUp.Facts.ModelledRunModeAdmission, Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Facts.IModelledFactStore], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.VectorKnowledgeTypes+IFactDisclosureGate], Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Grounding.IMetricRegistry]) : ToolUp.Platform.Compose.IScopedCitableReferenceKind
 ToolUp.Facts.ModelledFactCitation.describe(ToolUp.Facts.ModelledFactCitationRefusal) : System.String
 ToolUp.Facts.ModelledFactCitation.kind(ToolUp.Facts.IModelledFactStore, ToolUp.Platform.VectorKnowledgeTypes+IFactDisclosureGate) : ToolUp.Facts.IModelledFactCitationKind
+ToolUp.Facts.ModelledFactCitation.kindWithRunModes(ToolUp.Facts.ModelledRunModeAdmission, ToolUp.Facts.IModelledFactStore, ToolUp.Platform.VectorKnowledgeTypes+IFactDisclosureGate) : ToolUp.Facts.IModelledFactCitationKind
 ToolUp.Facts.ModelledFactCitation.recheck(ToolUp.Facts.IModelledFactStore, ToolUp.Platform.VectorKnowledgeTypes+IFactDisclosureGate, ToolUp.Platform.ResolvedScope, System.String, ToolUp.Platform.VectorKnowledgeTypes+FactEgressSurface, System.String) : Microsoft.FSharp.Control.FSharpAsync`1[ToolUp.Facts.ModelledFactCitationCheck]
 ToolUp.Facts.ModelledFactCitation.reference(Fuaran.Facts.ModelledFact) : System.String
 ToolUp.Facts.ModelledFactCitation.resolution(Microsoft.FSharp.Core.FSharpOption`1[ToolUp.Platform.Grounding.IMetricRegistry], ToolUp.Facts.ModelledFactCitationCheck) : ToolUp.Platform.Compose.CitableReferenceResolution
@@ -3465,6 +3472,25 @@ ToolUp.Facts.ModelledFactsPublishedEvent (class)
 ToolUp.Facts.ModelledFactsPublishedEvent..ctor(Microsoft.FSharp.Collections.FSharpList`1[System.String], System.Int32)
 ToolUp.Facts.ModelledFactsPublishedEvent.Unchanged : System.Int32 { get }
 ToolUp.Facts.ModelledFactsPublishedEvent.Written : Microsoft.FSharp.Collections.FSharpList`1[System.String] { get }
+ToolUp.Facts.ModelledRunModeAdmission (class)
+ToolUp.Facts.ModelledRunModeAdmission.ApprovedOnly : ToolUp.Facts.ModelledRunModeAdmission { get }
+ToolUp.Facts.ModelledRunModeAdmission.IncludingPreviews : ToolUp.Facts.ModelledRunModeAdmission { get }
+ToolUp.Facts.ModelledRunModeAdmission.IsApprovedOnly : System.Boolean { get }
+ToolUp.Facts.ModelledRunModeAdmission.IsIncludingPreviews : System.Boolean { get }
+ToolUp.Facts.ModelledRunModeAdmission.Tag : System.Int32 { get }
+ToolUp.Facts.ModelledRunModeAdmission+Tags (class)
+ToolUp.Facts.ModelledRunModeAdmission+Tags.ApprovedOnly : System.Int32 (literal)
+ToolUp.Facts.ModelledRunModeAdmission+Tags.IncludingPreviews : System.Int32 (literal)
+ToolUp.Facts.ModelledRunModeAdmissionModule (class)
+ToolUp.Facts.ModelledRunModeAdmissionModule.admits(ToolUp.Facts.ModelledRunModeAdmission, Fuaran.Facts.ModelRunMode) : System.Boolean
+ToolUp.Facts.ModelledRunModeAdmissionModule.isApproved(Fuaran.Facts.ModelRunMode) : System.Boolean
+ToolUp.Facts.ModelledRunModeAdmissionModule.isPreview(Fuaran.Facts.ModelRunMode) : System.Boolean
+ToolUp.Facts.ModelledRunModePolicy (class)
+ToolUp.Facts.ModelledRunModePolicy..ctor(ToolUp.Facts.ModelledRunModeAdmission, ToolUp.Facts.ModelledRunModeAdmission)
+ToolUp.Facts.ModelledRunModePolicy.AssistantRunModes : ToolUp.Facts.ModelledRunModeAdmission { get }
+ToolUp.Facts.ModelledRunModePolicy.NarrativeRunModes : ToolUp.Facts.ModelledRunModeAdmission { get }
+ToolUp.Facts.ModelledRunModePolicyModule (class)
+ToolUp.Facts.ModelledRunModePolicyModule.defaults : ToolUp.Facts.ModelledRunModePolicy { get }
 ToolUp.Facts.NarrativeCalculations (class)
 ToolUp.Facts.NarrativeCalculations.Declarations : Microsoft.FSharp.Collections.FSharpList`1[ToolUp.Facts.CalculationDeclaration] { get }
 ToolUp.Facts.NarrativeCalculationsModule (class)

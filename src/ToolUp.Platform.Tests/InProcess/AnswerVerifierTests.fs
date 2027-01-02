@@ -556,6 +556,7 @@ module private Corpus =
                 Reference = reference
                 Renderings = renderings
                 Value = value
+                RunMode = None
             })
         Question = case.Question
         ResultCounts = case.ToolResults |> List.collect toolResultCounts
@@ -569,6 +570,7 @@ module private Corpus =
         | Some GroundedValue -> "grounded"
         | Some DerivedTotal -> "derived-total"
         | Some(CitableReference _) -> "citable-reference"
+        | Some(ModelledReference(_, runMode)) -> "modelled-reference:" + runMode
         | Some(DeclaredComparison _) -> "comparison"
         | Some InstructionEcho -> "instruction-echo"
         | Some ToolResultCount -> "tool-result-count"
@@ -1437,6 +1439,7 @@ let tests =
                     Reference = "pricelist:autumn/sku-12"
                     Renderings = [ "£4.50" ]
                     Value = Some 4.50m
+                    RunMode = None
                 }
 
                 let v =
@@ -1489,6 +1492,7 @@ let tests =
                             Reference = "pricelist:autumn/sku-12"
                             Renderings = [ "£4.50" ]
                             Value = Some 4.50m
+                            RunMode = None
                         }
                     ]
                     "only the current reference of a registered kind; a passage, a superseded, an unregistered or a failing kind resolve nothing"
@@ -2605,6 +2609,16 @@ let tests =
                     "citable ref"
 
                 Expect.equal
+                    (NumberVerificationClass.tryOfAdmission (ModelledReference("mfact:1", "promoted")))
+                    (Some NumberVerificationClass.FactVerified)
+                    "approved modelled ref"
+
+                Expect.equal
+                    (NumberVerificationClass.tryOfAdmission (ModelledReference("mfact:2", "extendedPreview")))
+                    (Some NumberVerificationClass.FactVerified)
+                    "preview modelled ref"
+
+                Expect.equal
                     (NumberVerificationClass.tryOfAdmission DerivedTotal)
                     (Some NumberVerificationClass.CalculationVerified)
                     "derived"
@@ -2638,6 +2652,64 @@ let tests =
                     })
                     (Some NumberVerificationClass.Unverified)
                     "unmatched is Unverified"
+            }
+
+            test "a modelled reference carries its run mode onto the verdict, audit label, and preview helpers" {
+                let scope = ToolUp.Platform.TestScope.resolved "team-a"
+
+                let modelledKind =
+                    { new IScopedCitableReferenceKind with
+                        member _.Kind = "mfact"
+                        member _.Resolve(_, _, _) = async { return CitableReferenceUnresolved }
+                        member _.ResolveIn(_, _, _, _) = async { return CitableReferenceUnresolved }
+                      interface IModelledCitableReferenceKind with
+                          member _.ResolveWithRunModeIn(_, _, _, id) = async {
+                              match id with
+                              | "approved" -> return CitableReferenceCurrent([ "100" ], Some 100m), Some "frozen"
+                              | "preview" -> return CitableReferenceCurrent([ "250" ], Some 250m), Some "refitPreview"
+                              | _ -> return CitableReferenceUnresolved, None
+                          }
+                    }
+
+                let resolved =
+                    resolveReferencesIn [ modelledKind :> ICitableReferenceKind ] scope.ScopeId scope "user" [
+                        "mfact:approved"
+                        "mfact:preview"
+                        "mfact:missing"
+                    ]
+                    |> Async.RunSynchronously
+
+                let turn = {
+                    AnswerTurn.ofFacts [] with
+                        References = resolved
+                }
+
+                let v =
+                    NumericFidelity.verifyTurn "Frozen fit is 100 and the refit preview is 250." turn None "Strict"
+
+                Expect.equal
+                    (v.Numbers |> List.map (fun n -> n.Verdict, n.AdmittedBy))
+                    [
+                        NumberVerified, Some(ModelledReference("mfact:approved", "frozen"))
+                        NumberVerified, Some(ModelledReference("mfact:preview", "refitPreview"))
+                    ]
+                    "each verified figure carries its reference and run mode"
+
+                Expect.equal
+                    (v.Numbers
+                     |> List.choose (fun n -> n.AdmittedBy |> Option.map AdmissionClass.label))
+                    [ "modelled-reference:frozen"; "modelled-reference:refitPreview" ]
+                    "the audit labels carry the run mode"
+
+                Expect.isTrue (AnswerVerification.hasPreviewModelled v) "preview figure detected"
+                Expect.equal (AnswerVerification.previewModelledRunModes v) [ "refitPreview" ] "only preview run modes"
+
+                let approvedOnlyVerdict =
+                    NumericFidelity.verifyTurn "Frozen fit is 100." turn None "Strict"
+
+                Expect.isFalse
+                    (AnswerVerification.hasPreviewModelled approvedOnlyVerdict)
+                    "frozen counts as approved, never preview"
             }
         ]
     ]
