@@ -28,6 +28,7 @@
              rasteriser companion: the strip-imports evidence is the
              whole suite passing without it in the process. -->
         <Compile Include="InProcess\FigureTests.fs" />
+        <Compile Include="InProcess\DeterministicPackageTests.fs" />
         <Compile Include="InProcess\KnowledgeBaseTests.fs" />
         <Compile Include="PackageBoundsTests.fs" />
         <Compile Include="RoundTripFidelityTests.fs" />

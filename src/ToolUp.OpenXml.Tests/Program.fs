@@ -16,6 +16,7 @@ let private registeredTests =
         CustomPartTests.tests
         RevisionTests.tests
         FigureTests.tests
+        DeterministicPackageTests.tests
         KnowledgeBaseTests.tests
         PackageBoundsTests.tests
         RoundTripFidelityTests.tests
