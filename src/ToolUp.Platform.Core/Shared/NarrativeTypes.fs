@@ -384,6 +384,10 @@ type GroundingOffenceReason =
     /// `refitPreview`) is not admitted on this surface. Carries the cited
     /// reference and the record's run-mode wire code, never its value.
     | UnapprovedModelledRunMode of reference: string * runMode: string
+    /// A `<kind>:<id>` reference whose kind is not among the reference kinds
+    /// the narrative declares it may cite. Carries the narrative's run key,
+    /// the refused kind prefix, and the cited reference, never its value.
+    | UndeclaredReferenceKind of narrativeKey: string * kind: string * reference: string
 
 /// One refused claim: where it is, the text that made the claim, and why.
 type GroundingOffence = {
@@ -436,6 +440,12 @@ module GroundingOffenceReason =
                 "reference '%s' is from a '%s' model run, and this surface admits approved outputs only"
                 reference
                 runMode
+        | UndeclaredReferenceKind(narrativeKey, kind, reference) ->
+            sprintf
+                "reference '%s' names kind '%s', which narrative '%s' does not declare as a citable reference kind"
+                reference
+                kind
+                narrativeKey
 
 module GroundingOffence =
     /// One line per offence: `location: reason — "text"`.

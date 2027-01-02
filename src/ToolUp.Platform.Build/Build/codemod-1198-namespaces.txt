@@ -1305,6 +1305,7 @@ type ToolUp.Platform GroundingInstruction ToolUp.Platform.Compose
 type ToolUp.Platform GroundingMutationRecord ToolUp.Platform.Compose
 type ToolUp.Platform GroundingMutationRefusal ToolUp.Platform.Compose
 type ToolUp.Platform GroundingMutationRequest ToolUp.Platform.Compose
+type ToolUp.Platform GroundingNarrative ToolUp.Platform.Compose
 type ToolUp.Platform GroundingSurface ToolUp.Platform.Compose
 type ToolUp.Platform HeaderAuthProviderModeValidator ToolUp.Platform.Scope
 type ToolUp.Platform HealthCheck ToolUp.Platform.Infra

@@ -20,18 +20,25 @@ Four parts take part, and they meet only through the seams in `ToolUp.Platform.S
 `INarrativeGroundingGate.Check` refuses a document when any numeric claim in its **content** is not
 a `Metric` span whose reference:
 
-1. **resolves** — a Fact id the scope holds, or `<kind>:<id>` for a kind the deployment registered
+1. **is of a kind the narrative admits** — when checked for a narrative (`GroundingCheckOptions.Narrative`),
+   every cited kind must belong to `GroundedNarrativeDefinition.ReferenceKinds`
+   (`GroundedNarrativeDefinition.defaultReferenceKinds` admits `"fact"`, `"calc"`, `"fcst"`, `"view"`
+   and `"knowledge"`, excluding `"mfact"` and custom `ICitableReferenceKind`s unless declared with
+   `withCitableReferenceKinds` or `withReferenceKinds`); an undeclared kind is refused under
+   `GroundingOffenceReason.UndeclaredReferenceKind(narrativeKey, kind, reference)` across the draft
+   check, requested projections, repair rounds, settlement and `CertifyWith` certificate sealing;
+2. **resolves** — a Fact id the scope holds, or `<kind>:<id>` for a kind the deployment registered
    as an `ICitableReferenceKind`; an unregistered kind is refused by name;
-2. **may be disclosed** at the publishing surface (the Phase 525 predicate, through
-   `IFactDisclosureGate` — the deny is audited like every other door's);
-3. **is current** — the head of its lineage, never a superseded Fact;
-4. **states its value** — compared by number at the precision stated, so `1.25m` for 1,248,300
+3. **may be disclosed** at the publishing surface (through `IFactDisclosureGate` — the deny is
+   audited like every other door's);
+4. **is current** — the head of its lineage, never a superseded Fact;
+5. **states its value** — compared by number at the precision stated, so `1.25m` for 1,248,300
    passes and `1.3m` does not. A verbatim rendering always passes.
 
 The value a number must hold to be emitted is a **`GroundedRead`** whose `Verdict` is
 `FactDisclosable`: the disclosure gate's one answer per fact (`FactDisclosureGate.Read`), carrying
 what the verdict was decided from — the fact's own classification, the purpose, the taint walk of
-its derivation and the declassification budget. Condition 2 is that read's verdict, asked through
+its derivation and the declassification budget. Condition 3 is that read's verdict, asked through
 `IFactDisclosureGate.Check`, which is its projection; no door re-derives it (see the fact store
 guide, "Four stages, one read, and an index the writes keep").
 
@@ -708,8 +715,11 @@ let calendar =
 services.AddSingleton<ICitableReferenceKind>(calendar)
 ```
 
-The fact tier's gate picks up every registered kind. Give the model a tool to look the references
-up by adding it to the run's tools.
+The fact tier's gate picks up every registered kind, and each narrative declares whether it may
+cite that kind (`GroundedNarrativeDefinition.withCitableReferenceKinds [ "calendar" ]`): a
+narrative using `defaultReferenceKinds` refuses `"calendar"` under `UndeclaredReferenceKind`. Give
+only the declaring narratives a tool to look the references up with
+`GroundedNarrativeRun.sourceForKind "calendar" [ calendarTool ]`.
 
 ### A week or month of a view series
 
@@ -821,7 +831,19 @@ InlineSpan.Metric("Modelled revenue", "1.25m", Some(ModelledFactCitation.referen
 
 The kind exists when a modelled fact store is composed (`FactsCompose.withModelledFactStore`, or the
 Postgres companion's `withPostgresModelledFactStore`); without one the gate refuses the prefix as a
-kind nobody registered. The gate reads every `mfact:` reference again, as it reads a view figure:
+kind nobody registered. Composing the store does **not** admit `mfact:` in every narrative:
+`GroundedNarrativeDefinition.defaultReferenceKinds` (`"fact"`, `"calc"`, `"fcst"`, `"view"`,
+`"knowledge"`) excludes `"mfact"`, so a narrative opts in explicitly with
+`GroundedNarrativeDefinition.withCitableReferenceKinds [ ModelledFactCitation.ReferenceKind ]` (see
+`docs/migrations/1776-narrative-reference-kinds.md`). A narrative that does not declare `"mfact"` is
+not offered `query_modelled_facts` or `list_modelled_fact_models`, its instruction tells the model
+which kinds the report may cite (`GroundedNarrativeRun.referenceKindsRule`), and any `mfact:`
+citation it emits is refused before store lookup under
+`GroundingOffenceReason.UndeclaredReferenceKind(narrativeKey, "mfact", reference)` across the draft
+check, requested projections, repair rounds and `CertifyWith` certificate sealing (dropping the
+citation while keeping the number in repair is refused as `UnreferencedNumber` or
+`MetricWithoutReference`). For a narrative that declares `"mfact"` (or on a bare `Check`), the gate
+reads every `mfact:` reference again, as it reads a view figure:
 
 1. **From the modelled fact store, in the caller's scope.** A scope that publishes nothing under the
    id does not resolve it.

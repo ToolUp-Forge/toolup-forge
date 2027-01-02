@@ -114,6 +114,9 @@ let private classifierTests =
                 UnapprovedModelledRunMode("mfact:4c10", "refitPreview"),
                 "Modelled revenue = 1.25m",
                 NarrativeOffenceClass.Withheld
+                UndeclaredReferenceKind("daily-trade", "mfact", "mfact:4c10"),
+                "Modelled revenue = 1.25m",
+                NarrativeOffenceClass.MisattributedReference
             ]
 
             for reason, claim, expected in table do
@@ -136,6 +139,7 @@ let private classifierTests =
                 IncompleteForecast("fcst:trend", [ "interval" ])
                 KnowledgeGroundsNoFigure "knowledge:policies/doc@1#0"
                 UnapprovedModelledRunMode("mfact:4c10", "refitPreview")
+                UndeclaredReferenceKind("daily-trade", "mfact", "mfact:4c10")
             ]
 
             for reason in reasons do

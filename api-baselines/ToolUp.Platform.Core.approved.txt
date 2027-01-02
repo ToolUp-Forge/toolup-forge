@@ -10446,6 +10446,7 @@ ToolUp.Platform.Narrative.GroundingOffenceReason.IsMetricWithoutReference : Syst
 ToolUp.Platform.Narrative.GroundingOffenceReason.IsMisstatedValue : System.Boolean { get }
 ToolUp.Platform.Narrative.GroundingOffenceReason.IsSupersededReference : System.Boolean { get }
 ToolUp.Platform.Narrative.GroundingOffenceReason.IsUnapprovedModelledRunMode : System.Boolean { get }
+ToolUp.Platform.Narrative.GroundingOffenceReason.IsUndeclaredReferenceKind : System.Boolean { get }
 ToolUp.Platform.Narrative.GroundingOffenceReason.IsUndisclosableReference : System.Boolean { get }
 ToolUp.Platform.Narrative.GroundingOffenceReason.IsUnreferencedNumber : System.Boolean { get }
 ToolUp.Platform.Narrative.GroundingOffenceReason.IsUnregisteredReferenceKind : System.Boolean { get }
@@ -10472,6 +10473,7 @@ ToolUp.Platform.Narrative.GroundingOffenceReason+Tags.MetricWithoutReference : S
 ToolUp.Platform.Narrative.GroundingOffenceReason+Tags.MisstatedValue : System.Int32 (literal)
 ToolUp.Platform.Narrative.GroundingOffenceReason+Tags.SupersededReference : System.Int32 (literal)
 ToolUp.Platform.Narrative.GroundingOffenceReason+Tags.UnapprovedModelledRunMode : System.Int32 (literal)
+ToolUp.Platform.Narrative.GroundingOffenceReason+Tags.UndeclaredReferenceKind : System.Int32 (literal)
 ToolUp.Platform.Narrative.GroundingOffenceReason+Tags.UndisclosableReference : System.Int32 (literal)
 ToolUp.Platform.Narrative.GroundingOffenceReason+Tags.UnreferencedNumber : System.Int32 (literal)
 ToolUp.Platform.Narrative.GroundingOffenceReason+Tags.UnregisteredReferenceKind : System.Int32 (literal)
@@ -10479,6 +10481,10 @@ ToolUp.Platform.Narrative.GroundingOffenceReason+Tags.UnresolvedReference : Syst
 ToolUp.Platform.Narrative.GroundingOffenceReason+UnapprovedModelledRunMode (class)
 ToolUp.Platform.Narrative.GroundingOffenceReason+UnapprovedModelledRunMode.reference : System.String { get }
 ToolUp.Platform.Narrative.GroundingOffenceReason+UnapprovedModelledRunMode.runMode : System.String { get }
+ToolUp.Platform.Narrative.GroundingOffenceReason+UndeclaredReferenceKind (class)
+ToolUp.Platform.Narrative.GroundingOffenceReason+UndeclaredReferenceKind.kind : System.String { get }
+ToolUp.Platform.Narrative.GroundingOffenceReason+UndeclaredReferenceKind.narrativeKey : System.String { get }
+ToolUp.Platform.Narrative.GroundingOffenceReason+UndeclaredReferenceKind.reference : System.String { get }
 ToolUp.Platform.Narrative.GroundingOffenceReason+UndisclosableReference (class)
 ToolUp.Platform.Narrative.GroundingOffenceReason+UndisclosableReference.policyRef : System.String { get }
 ToolUp.Platform.Narrative.GroundingOffenceReason+UndisclosableReference.reference : System.String { get }

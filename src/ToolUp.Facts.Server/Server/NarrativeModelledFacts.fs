@@ -19,8 +19,13 @@ open ToolUp.Platform.Compose
 // a Fact, or a Fact cited as `mfact:`, names nothing in the store it is looked
 // up in, and the gate refuses it as a reference that does not resolve.
 //
-// The gate re-reads every `mfact:` reference it is shown:
+// The gate checks every `mfact:` reference it is shown:
 //
+//   0. **against the narrative's declared reference kinds** — `mfact` is not in
+//      `GroundedNarrativeDefinition.defaultReferenceKinds`, so a narrative that
+//      does not declare `mfact` (`withCitableReferenceKinds` /
+//      `withReferenceKinds`) is refused under `UndeclaredReferenceKind` naming
+//      the kind and the narrative before the store is read;
 //   1. **from the modelled fact store, in the caller's scope** — the record
 //      under the id, or nothing;
 //   2. **as its own record** — the id recomputed from the record's members,

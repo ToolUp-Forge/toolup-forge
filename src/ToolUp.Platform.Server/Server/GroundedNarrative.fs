@@ -512,7 +512,20 @@ type GroundingInstruction = {
     Guidance: Map<string, string>
 }
 
-/// What a grounding check is asked to admit beyond Fact references.
+/// Which narrative a grounding check judges, and the reference kinds
+/// (`NarrativeCitation.ReferenceKind`) that narrative declares it may cite.
+type GroundingNarrative = {
+    /// The narrative run's key (`GroundedNarrativeDefinition.Key`), named on
+    /// `GroundingOffenceReason.UndeclaredReferenceKind`.
+    Key: string
+    /// The reference kinds (`"fact"`, `"calc"`, `"fcst"`, `"view"`,
+    /// `"knowledge"`, `"mfact"`, or a registered `ICitableReferenceKind.Kind`)
+    /// this narrative may cite. Every other kind is refused by name.
+    ReferenceKinds: Set<string>
+}
+
+/// What a grounding check is asked to admit beyond Fact references, and which
+/// narrative's citable reference-kind boundary it enforces.
 type GroundingCheckOptions = {
     /// The wording in force. A whole number in prose that the wording states
     /// counting the same thing ("the top three categories" when the wording
@@ -524,13 +537,19 @@ type GroundingCheckOptions = {
     /// document itself lists is then admitted, cited as
     /// `structural-count:<location>`. Never set on a first draft.
     LateStage: bool
+    /// The narrative being judged and the reference kinds it declares it may
+    /// cite. `None` (`GroundingCheckOptions.none`, `INarrativeGroundingGate.Check`)
+    /// checks a bare document against every registered kind on the gate.
+    Narrative: GroundingNarrative option
 }
 
 module GroundingCheckOptions =
-    /// No instruction and not the late stage: exactly the check `Check` makes.
+    /// No instruction, not the late stage, and no per-narrative reference-kind
+    /// restriction: exactly the check `Check` makes.
     let none: GroundingCheckOptions = {
         Instruction = None
         LateStage = false
+        Narrative = None
     }
 
 /// The grammar both grounding gates read numbers with: a number a reader never
@@ -1223,6 +1242,13 @@ type GroundedNarrativeDefinition = {
     /// no address; `Error`, or a blank address, fails the run before the
     /// model is called (`withAddress`).
     Address: (GroundedProjectionContext -> Async<Result<string, string>>) option
+    /// The reference kinds (`NarrativeCitation.ReferenceKind`) this narrative
+    /// may cite. Defaults to `GroundedNarrativeDefinition.defaultReferenceKinds`
+    /// (observed Facts, calculations, forecasts and views derived from observed
+    /// Facts, and context-only knowledge passages — excluding published model
+    /// outputs `"mfact"` and custom `ICitableReferenceKind`s unless declared
+    /// with `withCitableReferenceKinds` or `withReferenceKinds`).
+    ReferenceKinds: Set<string>
 }
 
 /// The tags a grounded run publishes its narrative under, and the
@@ -1245,8 +1271,30 @@ module GroundedNarrativeTags =
         |> List.distinct
 
 module GroundedNarrativeDefinition =
+    let private cleanKinds (kinds: string seq) : Set<string> =
+        kinds
+        |> Seq.map (fun k -> if isNull k then "" else k.Trim())
+        |> Seq.filter (fun k -> k <> "")
+        |> Set.ofSeq
+
+    /// The reference kinds a definition that states none may cite by default:
+    /// observed Facts (`"fact"`), calculations (`"calc"`), forecasts (`"fcst"`)
+    /// and view slices (`"view"`) derived from observed Facts, and context-only
+    /// knowledge passages (`"knowledge"`, which ground no figure). Published
+    /// model outputs (`"mfact"`) and custom `ICitableReferenceKind`s are not in
+    /// the default and must be declared per narrative.
+    let defaultReferenceKinds: Set<string> =
+        set [
+            NarrativeCitation.FactKind
+            AuthorisedCalculation.ReferenceKind
+            DeclaredForecast.ReferenceKind
+            NarrativeFacts.CitationRef.ViewKind
+            NarrativeCitation.KnowledgeKind
+        ]
+
     /// A definition with no projections, no metric dependencies, no tags,
-    /// checked at the narrative-publication surface.
+    /// admitting `defaultReferenceKinds`, checked at the narrative-publication
+    /// surface.
     let create
         (key: string)
         (displayName: string)
@@ -1273,6 +1321,7 @@ module GroundedNarrativeDefinition =
             Surface = FactNarrativePublication
             RepairPolicy = GroundedRepairPolicy.defaults
             Address = None
+            ReferenceKinds = defaultReferenceKinds
         }
 
     /// Repair and publish under `policy` instead of
@@ -1337,6 +1386,30 @@ module GroundedNarrativeDefinition =
                 Address = Some address
         }
 
+    /// Admit `kinds` (for example `[ ModelledFactCitation.ReferenceKind ]` or a
+    /// deployment `ICitableReferenceKind.Kind`) alongside
+    /// `defaultReferenceKinds`. **Sets** the additional citable reference kinds
+    /// over `defaultReferenceKinds`.
+    let withCitableReferenceKinds (kinds: string list) (definition: GroundedNarrativeDefinition) = {
+        definition with
+            ReferenceKinds = Set.union defaultReferenceKinds (cleanKinds kinds)
+    }
+
+    /// **Sets** the exact reference kinds this narrative may cite alongside
+    /// observed Facts (`"fact"`, which every grounded narrative admits), so a
+    /// deployment can also exclude `"calc"`, `"fcst"`, `"view"`, or
+    /// `"knowledge"` on a report restricted to raw observed Facts.
+    let withReferenceKinds (kinds: string list) (definition: GroundedNarrativeDefinition) = {
+        definition with
+            ReferenceKinds = cleanKinds kinds |> Set.add NarrativeCitation.FactKind
+    }
+
+    /// Whether `definition` admits citations of `kind`
+    /// (`NarrativeCitation.ReferenceKind`).
+    let admitsReferenceKind (kind: string) (definition: GroundedNarrativeDefinition) : bool =
+        let normalized = if isNull kind then "" else kind.Trim()
+        definition.ReferenceKinds.Contains normalized
+
     /// The definition with an administrator's wording in place
     /// of the declared wording: `prompt` replaces `Prompt`, and each
     /// `(section id, guidance)` pair replaces that section's `Guidance`.
@@ -1397,6 +1470,14 @@ module GroundingInstruction =
         Version = version
         Prompt = definition.Prompt
         Guidance = definition.Sections |> List.map (fun s -> s.Id, s.Guidance) |> Map.ofList
+    }
+
+[<RequireQualifiedAccess>]
+module GroundingNarrative =
+    /// The narrative key and admitted reference kinds of `definition`.
+    let ofDefinition (definition: GroundedNarrativeDefinition) : GroundingNarrative = {
+        Key = definition.Key
+        ReferenceKinds = definition.ReferenceKinds
     }
 
 /// Compose-time registry of grounded narrative runs. Written during

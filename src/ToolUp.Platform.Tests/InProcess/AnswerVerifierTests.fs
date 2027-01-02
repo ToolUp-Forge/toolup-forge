@@ -1595,6 +1595,7 @@ let tests =
                                     Guidance = Map.empty
                                 }
                             LateStage = false
+                            Narrative = None
                         }
                         document
                     |> ToolUp.Platform.Narrative.NarrativeGroundingVerdict.isGrounded
