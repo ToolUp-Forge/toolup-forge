@@ -948,11 +948,13 @@ default set without hand-written root code. 8.28 adds one optional member on `gr
 `referenceKinds`, over one closed vocabulary (§P2.39: `fact`, `calc`, `fcst`, `view`, `knowledge`, `mfact`), reducing
 to `GroundedNarrativeDefinition.withReferenceKinds` (`ToolUp.Platform.Server`). When omitted, the definition states no
 kinds and `GroundedNarrativeDefinition.defaultReferenceKinds` (`fact`, `calc`, `fcst`, `view`, `knowledge` — excluding
-`mfact`) applies. One composition rule (§P4.138) and one refusal class (`narrative-modelled-facts-absent`) are added,
+`mfact`) applies. When present, `referenceKinds` is non-empty, distinct, and must include `fact` (because every
+grounded narrative always admits observed facts, so omitting `fact` would misstate the admitted set and spell the same
+set a second way). One composition rule (§P4.138) and one refusal class (`narrative-modelled-facts-absent`) are added,
 refusing a narrative that names `mfact` in a composition with no `modelledFacts` node; an unknown kind is
-`token-unregistered` (§P2.39, §P3.0), and an empty list or repeated kind is `narrative-malformed` (§P4.24). It is
-additive: every composition valid at 8.27 encodes byte for byte as before and is valid at 8.28 with the same verdict
-and the same meaning.
+`token-unregistered` (§P2.39, §P3.0), and an empty list, a repeated kind, or a list omitting `fact` is
+`narrative-malformed` (§P4.24). It is additive: every composition valid at 8.27 encodes byte for byte as before and is
+valid at 8.28 with the same verdict and the same meaning.
 
 ## §P2. Token vocabularies
 
@@ -2029,7 +2031,7 @@ reader from an application user:
 | `runsAs` | string | OPTIONAL; carried exactly when `cadence` is (6.3, §P4.24) |
 | `triggers` | array of trigger objects | OPTIONAL (7.3); absent when no tolerance enqueues the run, never empty |
 | `knowledgeReads` | array of string | OPTIONAL (7.11); absent when the narrative reads no knowledge, never empty |
-| `referenceKinds` | array of profile token (§P2.39) | OPTIONAL (8.28); absent when the narrative uses the default set, never empty |
+| `referenceKinds` | array of profile token (§P2.39) | OPTIONAL (8.28); absent when the narrative uses the default set, never empty, distinct, and must include `fact` (§P4.24) |
 
 A section object is `{ "id": string, "heading": string, "guidance": string }`, all three REQUIRED, in
 that order.
@@ -2212,17 +2214,19 @@ surface may disclose. The node's `id` is the run's stable key. Its one admissibl
   On forge the member reduces to `AICompose.withKnowledgeReads` (`ToolUp.KnowledgeBase.Server`), which gives the run
   the tool `read_knowledge` over those collections; the `knowledge` reference kind is registered with the collections
   (§P3.21).
-- `referenceKinds`, when present (8.28), names the reference kinds (§P2.39) the narrative may cite: never empty, and
-  each kind named once (§P4.24). A narrative that omits `referenceKinds` states no kinds, so forge's default
-  (`GroundedNarrativeDefinition.defaultReferenceKinds` in `ToolUp.Platform.Server`: `fact`, `calc`, `fcst`, `view` and
-  `knowledge`, excluding `mfact` and any custom `ICitableReferenceKind`) applies. When present, the member reduces to
-  `GroundedNarrativeDefinition.withReferenceKinds` (`ToolUp.Platform.Server`), setting the exact reference kinds
-  admitted alongside observed facts (`fact`, which every grounded narrative always admits — so listing all six tokens
-  produces the same `ReferenceKinds` set as `GroundedNarrativeDefinition.withCitableReferenceKinds [ ModelledFactCitation.ReferenceKind ]`,
-  while listing a narrower subset such as `["fact"]` excludes the omitted default kinds). The grounding gate refuses
-  any citation whose kind is outside the narrative's admitted `ReferenceKinds` under
-  `GroundingOffenceReason.UndeclaredReferenceKind`, and the runner withholds tools that yield only refused kinds.
-  Naming `mfact` requires a `modelledFacts` node in the composition (§P4.138).
+- `referenceKinds`, when present (8.28), names the reference kinds (§P2.39) the narrative may cite: never empty, each
+  kind named once, and must include `fact` (§P4.24). A narrative that omits `referenceKinds` states no kinds, so
+  forge's default (`GroundedNarrativeDefinition.defaultReferenceKinds` in `ToolUp.Platform.Server`: `fact`, `calc`,
+  `fcst`, `view` and `knowledge`, excluding `mfact` and any custom `ICitableReferenceKind`) applies. When present, the
+  member reduces to `GroundedNarrativeDefinition.withReferenceKinds` (`ToolUp.Platform.Server`), setting the exact
+  reference kinds admitted. Because every grounded narrative always admits observed facts (`fact`), a present
+  `referenceKinds` list must include `fact` so the wire list matches the admitted `ReferenceKinds` set one-to-one
+  without spelling the same set two ways: listing all six tokens produces the same `ReferenceKinds` set as
+  `GroundedNarrativeDefinition.withCitableReferenceKinds [ ModelledFactCitation.ReferenceKind ]`, while listing a
+  narrower subset such as `["fact"]` excludes the omitted default kinds. The grounding gate refuses any citation whose
+  kind is outside the narrative's admitted `ReferenceKinds` under `GroundingOffenceReason.UndeclaredReferenceKind`,
+  and the runner withholds tools that yield only refused kinds. Naming `mfact` requires a `modelledFacts` node in the
+  composition (§P4.138).
 
 None of `dependsOnMetrics`, `onCommit` and `triggers` narrows what the run READS of the facts, and `knowledgeReads`
 names knowledge, never facts. The model reads every fact its
@@ -3729,9 +3733,11 @@ and a re-wording of nothing, are malformed before any template is read.
 A narrative carrying `knowledgeReads` (7.11) names at least one collection, and no collection twice: a read of nothing
 is the absent member spelled a second way, and a collection named twice is one read twice.
 
-A narrative carrying `referenceKinds` (8.28) names at least one kind and no kind twice: an empty list is the absent
-member spelled a second way, and a kind named twice is one kind declared twice. A kind outside §P2.39 is
-`token-unregistered`, and is not refused here.
+A narrative carrying `referenceKinds` (8.28) names at least one kind, names no kind twice, and includes `fact`: an
+empty list is the absent member spelled a second way, a kind named twice is one kind declared twice, and omitting
+`fact` both misstates what the narrative admits (every grounded narrative admits observed facts) and spells the same
+admitted set a second way alongside the list that names `fact`. A kind outside §P2.39 is `token-unregistered`, and is
+not refused here.
 
 A narrative carrying `address` (7.13) names it in §P3.20's grammar for `seed`, and one carrying `pageCapture`, or a
 `dated` entry in its `pages` (8.12), carries `address` beside it, and its `pageCapture` is not empty: a page selecting by
@@ -4751,8 +4757,8 @@ A `groundedNarrative` whose `referenceKinds` (8.28, §P3.4) names `mfact` is adm
 carries a `modelledFacts` node (§P3.27). Without a modelled fact store, no `mfact:` reference can resolve and no
 modelled-fact tool can run, so naming `mfact` would read as a narrative grounded in published model outputs when the
 composition holds none. A `referenceKinds` element outside §P2.39's closed vocabulary is refused as
-`token-unregistered` (§P3.0, §P6); an empty `referenceKinds` list or one naming a kind twice (or a non-array or
-non-string value) is refused as `narrative-malformed` (§P4.24). One refusal per fault: a narrative whose
+`token-unregistered` (§P3.0, §P6); an empty `referenceKinds` list, one naming a kind twice, or one omitting `fact` (or
+a non-array or non-string value) is refused as `narrative-malformed` (§P4.24). One refusal per fault: a narrative whose
 `referenceKinds` fails `token-unregistered` or `narrative-malformed` is not also refused here. Refused once per
 narrative.
 

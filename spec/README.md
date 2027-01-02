@@ -139,9 +139,10 @@ the surface. Every 8.26 composition is valid at 8.27 under those defaults.
 8.28 lets a `groundedNarrative` declare which reference kinds it may cite (`referenceKinds`, over the closed
 vocabulary `fact`, `calc`, `fcst`, `view`, `knowledge` and `mfact`), reducing to
 `GroundedNarrativeDefinition.withReferenceKinds`: omitting it leaves `GroundedNarrativeDefinition.defaultReferenceKinds`
-in force (excluding `mfact`), naming `mfact` without a `modelledFacts` node is refused under
-`narrative-modelled-facts-absent`, an unknown kind is refused under `token-unregistered`, and an empty list or repeated
-kind is refused under `narrative-malformed`. Every 8.27 composition keeps its bytes and its verdict at 8.28.
+in force (excluding `mfact`), a present `referenceKinds` list must be non-empty, distinct and include `fact`, naming
+`mfact` without a `modelledFacts` node is refused under `narrative-modelled-facts-absent`, an unknown kind is refused
+under `token-unregistered`, and an empty list, a repeated kind, or a list omitting `fact` is refused under
+`narrative-malformed`. Every 8.27 composition keeps its bytes and its verdict at 8.28.
 
 ## Licence
 

@@ -1866,7 +1866,7 @@ let narrativeKnowledgeFindings (p: Profile) (read: string -> JsonElement) : stri
 // ── 3g'. a narrative's citable reference kinds ───────────────────────
 
 /// §P4.24's grammar for `referenceKinds`, as (fault, narrative id): present, it is a non-empty array of
-/// distinct strings.
+/// distinct strings that includes `fact`.
 let private referenceKindsShapeFaults (doc: JsonElement) : (string * string) list = [
     for n in nodesOfKind "groundedNarrative" doc do
         let id = str "id" n |> Option.defaultValue "?"
@@ -1880,6 +1880,9 @@ let private referenceKindsShapeFaults (doc: JsonElement) : (string * string) lis
             | Some kinds ->
                 if List.distinct kinds <> kinds then
                     "twice", id
+
+                if not (List.contains "fact" kinds) then
+                    "no-fact", id
 ]
 
 /// §P2.39's vocabulary check on `referenceKinds`, as (narrative id, token): each entry outside the
@@ -1943,10 +1946,10 @@ let reduceNarrativeReferenceKinds (doc: JsonElement) : (string * Set<string>) li
 /// §P2.39, §P4.24's `referenceKinds` clause and §P4.138, executed over every vector. A vector refused
 /// under `narrative-modelled-facts-absent` must fail §P4.138 alone; a `token-unregistered` vector whose
 /// narrative carries `referenceKinds` must fail §P2.39 alone; a `narrative-malformed` vector whose
-/// narrative carries `referenceKinds` must fail §P4.24's clause alone (and both empty and duplicate
-/// faults must be exhibited); every other vector must commit none of the three; and an accepted vector
-/// must carry two narratives over one `modelledFacts` store, one naming `mfact` and one omitting
-/// `referenceKinds`.
+/// narrative carries `referenceKinds` must fail §P4.24's clause alone with a single shape fault (and
+/// empty, duplicate and missing-`fact` faults must each be exhibited); every other vector must commit
+/// none of the three; and an accepted vector must carry two narratives over one `modelledFacts` store,
+/// one naming `mfact` and one omitting `referenceKinds`.
 let narrativeReferenceKindsFindings (p: Profile) (read: string -> JsonElement) : string list = [
     let registered =
         tokensOf p "groundedNarrative.referenceKinds"
@@ -1967,6 +1970,7 @@ let narrativeReferenceKindsFindings (p: Profile) (read: string -> JsonElement) :
     let mutable refusedUnknown = false
     let mutable refusedEmpty = false
     let mutable refusedTwice = false
+    let mutable refusedNoFact = false
     let mutable acceptedModelledAndDefault = false
 
     for e in vectorEntries p do
@@ -2003,12 +2007,24 @@ let narrativeReferenceKindsFindings (p: Profile) (read: string -> JsonElement) :
             if not modelledAbsent.IsEmpty then
                 sprintf "%s: refused as token-unregistered, and it also fails §P4.138: %A" id modelledAbsent
         | Some "narrative-malformed" when carriesMember ->
+            if shape.IsEmpty then
+                sprintf "%s: refused as narrative-malformed, and its referenceKinds meets §P4.24" id
+
+            if shape.Length > 1 then
+                sprintf
+                    "%s: refused as narrative-malformed, and its referenceKinds commits multiple shape faults: %A"
+                    id
+                    shape
+
             for fault, _ in shape do
                 if fault = "empty" then
                     refusedEmpty <- true
 
                 if fault = "twice" then
                     refusedTwice <- true
+
+                if fault = "no-fact" then
+                    refusedNoFact <- true
 
             if not unknown.IsEmpty then
                 sprintf "%s: refused as narrative-malformed, and it also fails §P2.39: %A" id unknown
@@ -2048,6 +2064,9 @@ let narrativeReferenceKindsFindings (p: Profile) (read: string -> JsonElement) :
 
     if not refusedTwice then
         "no narrative-malformed vector repeats a kind in referenceKinds, so §P4.24's distinct check went untested"
+
+    if not refusedNoFact then
+        "no narrative-malformed vector omits fact from referenceKinds, so §P4.24's fact-inclusion check went untested"
 
     if not acceptedModelledAndDefault then
         "no accepted vector carries two narratives over one modelledFacts store (one naming mfact and one omitting referenceKinds), so §P3.4's referenceKinds went untested"
@@ -10003,6 +10022,7 @@ let tests =
                     "reject-narrative-reference-kind-unknown"
                     "reject-narrative-reference-kinds-empty"
                     "reject-narrative-reference-kinds-duplicate"
+                    "reject-narrative-reference-kinds-no-fact"
                 ]
 
             let earlier =
@@ -10108,6 +10128,15 @@ let tests =
                 "reject-narrative-reference-kinds-duplicate deduplicated",
                 vectorWith narrativeReferenceKindsFindings "reject-narrative-reference-kinds-duplicate" [
                     "\"referenceKinds\":[\"fact\",\"mfact\",\"mfact\"]", "\"referenceKinds\":[\"fact\",\"mfact\"]"
+                ]
+                "reject-narrative-reference-kinds-no-fact given fact",
+                vectorWith narrativeReferenceKindsFindings "reject-narrative-reference-kinds-no-fact" [
+                    "\"referenceKinds\":[\"mfact\"]", "\"referenceKinds\":[\"fact\",\"mfact\"]"
+                ]
+                "accepting vector stripped of fact in referenceKinds",
+                vectorWith narrativeReferenceKindsFindings "grounded-narrative-reference-kinds" [
+                    "\"referenceKinds\":[\"fact\",\"calc\",\"fcst\",\"view\",\"knowledge\",\"mfact\"]",
+                    "\"referenceKinds\":[\"calc\",\"fcst\",\"view\",\"knowledge\",\"mfact\"]"
                 ]
                 "surface binding naming missing builder",
                 surfaceFindings

@@ -3694,7 +3694,7 @@
       "sha256": "65e23e128cfabdaa3bdcb90d10f1e4cf82e237c4893439eb4ab4d678513b2405",
       "reject": "narrative-modelled-facts-absent",
       "detect": "profile",
-      "description": "A groundedNarrative whose referenceKinds names mfact in a composition carrying no modelledFacts node (section P4.138). All tokens are registered, non-empty and distinct, so the vector exhibits narrative-modelled-facts-absent alone."
+      "description": "A groundedNarrative whose referenceKinds names mfact in a composition carrying no modelledFacts node (section P4.138). All tokens are registered, non-empty, distinct and include fact, so the vector exhibits narrative-modelled-facts-absent alone."
     },
     {
       "id": "profile-server-app-host/reject-narrative-reference-kind-unknown",
@@ -3706,7 +3706,7 @@
       "sha256": "e9339b0b97411dcd67f7a78bb8fcdde6b113978d3d00a571dc0a0401c3975edb",
       "reject": "token-unregistered",
       "detect": "profile",
-      "description": "A groundedNarrative whose referenceKinds carries calendar, outside section P2.39's closed vocabulary of fact, calc, fcst, view, knowledge and mfact. The list is non-empty and distinct and names no mfact, so the vector exhibits token-unregistered alone."
+      "description": "A groundedNarrative whose referenceKinds carries calendar, outside section P2.39's closed vocabulary of fact, calc, fcst, view, knowledge and mfact. The list is non-empty, distinct and includes fact, and names no mfact, so the vector exhibits token-unregistered alone."
     },
     {
       "id": "profile-server-app-host/reject-narrative-reference-kinds-empty",
@@ -3730,7 +3730,19 @@
       "sha256": "11118f0021164b1dc7d9d691adc2f1094a0c91495c367406a2df3e483d1208d0",
       "reject": "narrative-malformed",
       "detect": "profile",
-      "description": "A groundedNarrative whose referenceKinds repeats mfact over a composed modelledFacts node (section P4.24): every token is registered and the store is present, so the vector exhibits narrative-malformed alone."
+      "description": "A groundedNarrative whose referenceKinds repeats mfact over a composed modelledFacts node (section P4.24): every token is registered, fact is included and the store is present, so the vector exhibits narrative-malformed alone."
+    },
+    {
+      "id": "profile-server-app-host/reject-narrative-reference-kinds-no-fact",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-narrative-reference-kinds-no-fact.json",
+      "sha256": "d09638f2c7041a5504fc25181bddaa48d6240bb145f3fe76908330492947fbe5",
+      "reject": "narrative-malformed",
+      "detect": "profile",
+      "description": "A groundedNarrative whose referenceKinds names only mfact without fact over a composed modelledFacts node (section P3.4, section P4.24): every token is registered, non-empty and distinct and the store is present, so the vector exhibits the missing-fact narrative-malformed fault alone."
     },
     {
       "id": "profile-server-app-host/environment-every-demand",
