@@ -39,9 +39,10 @@
 #   docs/platform/testing-conventions.md).
 # - `schedule`, weekly on `main` — the same set, and `verify-all` first
 #   records the coverage map the `affected` lane derives its lists from;
-#   the `coverage-map` job commits it when it moved. A map older than its
-#   bound makes the lane run everything, so a missed week costs time,
-#   never a skipped list.
+#   the `coverage-map` job pushes `chore/coverage-map` and opens or
+#   updates a pull request against `main` when it moved. A map older
+#   than its bound makes the lane run everything, so a missed week costs
+#   time, never a skipped list.
 #
 # `fable-tier` runs on `push` + `pull_request` DELIBERATELY,
 # and the reasoning is recorded here because the obvious alternative
@@ -82,9 +83,10 @@
 # `push` to `main` (once-per-landing tree matching), and
 # `pull-requests: read` reserved for future enhancements (e.g. posting
 # check-run summaries). The one exception is the scheduled `coverage-map`
-# job, which takes `contents: write` for itself to commit the map, runs
-# no code from the tree, and never runs on a push, a pull request or a
-# dispatched run.
+# job, which takes `contents: write` and `pull-requests: write` for
+# itself to push `chore/coverage-map` and open or update a pull request
+# against `main`, runs no code from the tree, and never runs on a push,
+# a pull request or a dispatched run.
 
 name: checks
 
@@ -1232,15 +1234,15 @@ jobs:
 
           exit "${failed}"
 
-  # ─── The coverage map's commit (schedule only) ───────────────────────
+  # ─── The coverage map's PR refresh (schedule only) ───────────────────
   #
-  # Commits the map `verify-platform` recorded, when it moved. It runs whatever
-  # the suite's verdict, because the map records what each list executed,
-  # failed or not, and a red suite is reported by its own job. The only
-  # job with write scope; it runs no code from the tree. A push rejected
-  # because `main` moved fails the job, and next week's run records again;
-  # meanwhile `Select` reports the map's age and fires `stale-map` past
-  # its bound.
+  # Pushes the map `verify-platform` recorded to `chore/coverage-map` and
+  # opens or updates a pull request against `main` when it moved. It runs
+  # whatever the suite's verdict, because the map records what each list
+  # executed, failed or not, and a red suite is reported by its own job.
+  # The only job with write scope; it runs no code from the tree and
+  # never pushes directly to protected `main`. Meanwhile `Select` reports
+  # the map's age and fires `stale-map` past its bound.
   coverage-map:
     if: github.event_name == 'schedule' && !cancelled()
     needs: verify-platform
@@ -1248,6 +1250,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      pull-requests: write
     steps:
       - uses: actions/checkout@v6
 
@@ -1257,7 +1260,9 @@ jobs:
           name: test-coverage-map
           path: .coverage-map
 
-      - name: Commit the map when it moved
+      - name: Open or update the coverage-map PR when it moved
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           cp .coverage-map/test-coverage-map.json test-coverage-map.json
@@ -1269,7 +1274,15 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add test-coverage-map.json
           git commit -m "test: re-record the coverage map" -m "Signed-off-by: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>"
-          git push origin HEAD:main
+          git fetch origin refs/heads/chore/coverage-map:refs/remotes/origin/chore/coverage-map || true
+          git push origin HEAD:refs/heads/chore/coverage-map --force-with-lease
+          if [ "$(gh pr list --head chore/coverage-map --base main --state open --json number --jq 'length')" -eq 0 ]; then
+            gh pr create \
+              --base main \
+              --head chore/coverage-map \
+              --title "test: re-record the coverage map" \
+              --body "Automated weekly coverage-map refresh from the scheduled \`checks.yml\` run."
+          fi
 
   # ─── The armed cloud-parity leg ─────────────────────────────────────
   #

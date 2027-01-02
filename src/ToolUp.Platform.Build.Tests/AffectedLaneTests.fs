@@ -764,6 +764,59 @@ let tests =
                 Expect.isTrue (selectOver [ "src/ToolUp.AI.Wire.Fable.Tests/x.fs" ] []).ClientTierMoved "fable tests"
                 Expect.isFalse (selectOver [ "src/ToolUp.Forms.Server/x.fs"; "docs/a.md" ] []).ClientTierMoved "server"
 
+            testCase "Samples leg runs only when samples, client tier, public-API baselines, or forcing paths move"
+            <| fun () ->
+                let samplesBuildOf (m: Manifest) =
+                    use doc = System.Text.Json.JsonDocument.Parse(toJson m)
+                    doc.RootElement.GetProperty("legs").GetProperty("samplesBuild").GetBoolean()
+
+                let serverOnly = selectOver [ "src/ToolUp.Forms.Server/x.fs"; "docs/a.md" ] []
+                Expect.isFalse serverOnly.SamplesMoved "internal server edit sets SamplesMoved = false"
+                Expect.isFalse (samplesBuildOf serverOnly) "internal server edit skips Samples in JSON"
+
+                Expect.stringContains
+                    (String.concat "\n" (summaryLines serverOnly))
+                    "ClientTier and Samples legs skipped"
+                    "summary names both legs skipped"
+
+                Expect.equal (ofJson (toJson serverOnly)) (Ok serverOnly) "server-only manifest round-trips"
+
+                for label, path in
+                    [
+                        "samples/**", "samples/HelloWorld/x.fs"
+                        "sample-exclusions.json", "sample-exclusions.json"
+                        "SampleGate.fs", "SampleGate.fs"
+                        "api-baselines/*.approved.txt", "api-baselines/ToolUp.Platform.Server.approved.txt"
+                        "ClientTierMoved", "src/ToolUp.Platform.Client/Client/Shell.fs"
+                    ] do
+                    let m = selectOver [ path ] []
+                    Expect.isTrue m.SamplesMoved (sprintf "%s sets SamplesMoved = true" label)
+                    Expect.isTrue (samplesBuildOf m) (sprintf "%s keeps Samples in JSON" label)
+
+                let apiOnly = selectOver [ "api-baselines/ToolUp.Platform.Server.approved.txt" ] []
+                Expect.isFalse apiOnly.ClientTierMoved "baseline edit does not move client tier"
+                Expect.isTrue apiOnly.SamplesMoved "baseline edit runs Samples"
+
+                Expect.stringContains
+                    (String.concat "\n" (summaryLines apiOnly))
+                    "ClientTier leg skipped; Samples builds every sample without transpiling"
+                    "summary names Samples build without transpile"
+
+                let forced = selectOver [ "Directory.Build.props" ] []
+                Expect.isTrue forced.Forced "forcing path runs Full"
+                Expect.isTrue forced.SamplesMoved "forcing path sets SamplesMoved = true"
+                Expect.isTrue (samplesBuildOf forced) "forcing path runs Samples in JSON"
+
+                // Legacy manifest JSON lacking `legs.samplesBuild` defaults conservatively to true.
+                let legacyJson =
+                    (toJson serverOnly)
+                        .Replace("\"samplesBuild\": false,\n", "")
+                        .Replace("\"samplesBuild\": false,\r\n", "")
+
+                match ofJson legacyJson with
+                | Ok legacy -> Expect.isTrue legacy.SamplesMoved "legacy JSON without samplesBuild defaults to true"
+                | Error err -> failtestf "legacy JSON failed to parse: %s" err
+
             testCase "the manifest omits map and forced when absent and reads back to itself"
             <| fun () ->
                 let m =

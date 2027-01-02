@@ -770,6 +770,7 @@ module Selection =
         Checked: (string * string) list
         Fired: Firing list
         ClientTierMoved: bool
+        SamplesMoved: bool
         /// The graph source's selection, when it was the source asked for.
         Graph: GraphSelection option
         /// The coverage map the selection read; `None` is `map: none`.
@@ -953,6 +954,18 @@ module Selection =
             not ((tests && not fableTests) || serverOnly)
         else
             false
+
+    /// Could this path change whether any sample builds or runs? Conservative:
+    /// anything under `samples/`, `sample-exclusions.json`, `SampleGate.fs`,
+    /// any public-API baseline (`api-baselines/*.approved.txt`), or any
+    /// client-tier path (which Fable samples also transpile).
+    let samples (path: string) =
+        under "samples/" path
+        || path = "sample-exclusions.json"
+        || path = "SampleGate.fs"
+        || (under "api-baselines/" path
+            && path.EndsWith(".approved.txt", StringComparison.Ordinal))
+        || clientTier path
 
     let private stripComment (line: string) =
         match line.IndexOf("//", StringComparison.Ordinal) with
@@ -1891,6 +1904,7 @@ module Selection =
                 @ (if map.IsSome then mapRules else [])
             Fired = fired
             ClientTierMoved = forced || List.exists clientTier paths
+            SamplesMoved = forced || List.exists samples paths
             Graph = graph
             Map =
                 map
@@ -1992,7 +2006,7 @@ module Selection =
 
             w.WriteStartObject "legs"
             w.WriteBoolean("fable", m.ClientTierMoved)
-            w.WriteBoolean("samplesBuild", true)
+            w.WriteBoolean("samplesBuild", m.SamplesMoved)
             w.WriteBoolean("samplesTranspile", m.ClientTierMoved)
             w.WriteBoolean("analyzers", true)
             w.WriteEndObject()
@@ -2161,6 +2175,17 @@ module Selection =
                         | Some l when l.ValueKind = Text.Json.JsonValueKind.Object ->
                             l.GetProperty("fable").GetBoolean()
                         | _ -> forced
+                    SamplesMoved =
+                        match tryProp "legs" with
+                        | Some l when l.ValueKind = Text.Json.JsonValueKind.Object ->
+                            match l.TryGetProperty "samplesBuild" with
+                            | true, v when
+                                v.ValueKind = Text.Json.JsonValueKind.True
+                                || v.ValueKind = Text.Json.JsonValueKind.False
+                                ->
+                                v.GetBoolean()
+                            | _ -> true
+                        | _ -> true
                     Graph =
                         match root.TryGetProperty "graph" with
                         | true, g when g.ValueKind = Text.Json.JsonValueKind.Object ->
@@ -2251,8 +2276,10 @@ module Selection =
         let legNote =
             if m.ClientTierMoved then
                 "ClientTier leg runs; Samples builds every sample and transpiles the Fable ones"
+            elif m.SamplesMoved then
+                "ClientTier leg skipped; Samples builds every sample without transpiling (sample or public-API path moved)"
             else
-                "ClientTier leg skipped and Samples builds every sample without transpiling (no client-tier path moved)"
+                "ClientTier and Samples legs skipped (no client-tier, sample, or public-API path moved)"
 
         [
             yield "Selection manifest — map: " + mapLine m
