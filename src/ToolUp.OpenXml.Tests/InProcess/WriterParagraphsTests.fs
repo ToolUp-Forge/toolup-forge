@@ -171,7 +171,7 @@ let private edits: (string * string * (Wordprocessing.Paragraph -> unit)) list =
         (propertiesOf p).ParagraphMarkRunProperties <- mark)
 ]
 
-/// Paragraphs of a caller's that hold something of their own.
+/// A caller's own last paragraph: bare, and with something on it.
 let private callers: (string * ParagraphModel) list = [
     "empty", ParagraphModel.create []
     "with text", ParagraphModel.create [ Run.plain "end" ]
