@@ -53,7 +53,7 @@ module Http =
     /// Appends a request with string body content
     let withBody body (req: HttpRequest) = { req with RequestBody = body }
 
-    /// Phase 855 — which browser API carries a proxy's request.
+    /// Which browser API carries a proxy's request.
     [<RequireQualifiedAccess>]
     type Transport =
         /// `fetch` — the default. Connection reuse (HTTP/1.1 keep-alive,
@@ -62,13 +62,19 @@ module Http =
         /// and `X-CSRF-Token` to the request's `Headers` before dispatch, so
         /// this path needs no `XMLHttpRequest.prototype` patch.
         | Fetch
-        /// `XMLHttpRequest` — the pre-855 transport, unchanged, for a
+        /// `XMLHttpRequest` — the legacy transport, unchanged, for a
         /// consumer that opts out with `Http.useTransport Transport.Xhr`.
         | Xhr
 
+    // Sanctioned per-tab remoting transport switch:
+    // - Holds: the browser HTTP transport (`Fetch` or `Xhr`) used by proxy requests.
+    // - Written by: `useTransport` (called once at client composition or in tests).
+    // - Why per-tab and not per-model: remoting proxies are module-level values
+    //   without access to any MVU model, and transport selection applies to every
+    //   proxy call in the tab.
     let mutable private transport = Transport.Fetch
 
-    /// Phase 855 — select the transport every proxy request is sent with,
+    /// Select the transport every proxy request is sent with,
     /// page-wide, from the next request on. Streaming (`RemoteStream`)
     /// always uses `fetch` and is unaffected.
     let useTransport (selected: Transport) : unit = transport <- selected

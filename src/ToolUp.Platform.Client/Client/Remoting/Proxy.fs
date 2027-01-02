@@ -174,6 +174,16 @@ module ReadPolicies =
     [<Literal>]
     let private MaxCachedResults = 256
 
+    // Sanctioned per-tab remoting state:
+    // - Holds: `registry` (declared `ReadPolicy` table by API and method),
+    //   `inFlight` (active deduplicated read legs), `cache` (TTL-bounded
+    //   cached responses), and `lastInvocation` (synchronous handoff for
+    //   `tryObserve`).
+    // - Written by: `register` (composition), `proxyFetchWithPolicies`
+    //   (in-flight/cache/lastInvocation), and `invalidate` / `clearCache`.
+    // - Why per-tab and not per-model: remoting proxies are module-level
+    //   transport values shared across independent MVU modules; read
+    //   deduplication and TTL caching must span the whole browser tab.
     let private registry = Dictionary<string, Dictionary<string, ReadPolicy>>()
     let private inFlight = Dictionary<string, SharedRequest>()
     let private cache = Dictionary<string, Cached>()
@@ -514,6 +524,15 @@ module RemoteBatching =
         Calls: List<Pending>
     }
 
+    // Sanctioned per-tab remoting batch state:
+    // - Holds: `batchRoute` / `maxElements` (batching configuration),
+    //   `groups` / `groupOrder` (same-tick pending calls grouped by
+    //   transport headers), and `flushScheduled` (microtask latch).
+    // - Written by: `enable` / `enableWith` / `disable` (composition) and
+    //   `enqueue` / `flush` (remoting transport microtask).
+    // - Why per-tab and not per-model: batching coalesces concurrent
+    //   remoting calls emitted by different MVU modules within one JS
+    //   microtask tick across the whole tab.
     let mutable private batchRoute: string option = None
     let mutable private maxElements = DefaultMaxElements
     let private groups = Dictionary<string, Group>()

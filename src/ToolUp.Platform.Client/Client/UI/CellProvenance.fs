@@ -93,6 +93,13 @@ let isProvenanceOverlayEnabled () = overlayEnabled
 [<Literal>]
 let provenanceClickKey = "Provenance.CellClick"
 
+// Sanctioned per-tab click-handler registry:
+// - Holds: `clickHandlers` (subscribed provenance-click callbacks keyed by
+//   monotonic id) and `nextClickHandlerId` (the id counter).
+// - Written by: `subscribeProvenanceClick` and its returned dispose thunk.
+// - Why per-tab and not per-model: provenance cell clicks originate inside
+//   arbitrary AG Grid renderers and fan out to tab-wide subscribers (such as
+//   the AI side panel or a diagnostics overlay) that do not share an MVU model.
 let mutable private clickHandlers: (int * (CellProvenance -> unit)) list = []
 let mutable private nextClickHandlerId = 0
 

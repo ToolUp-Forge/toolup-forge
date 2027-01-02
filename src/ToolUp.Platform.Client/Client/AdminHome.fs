@@ -88,9 +88,15 @@ let update (msg: Msg) (model: Model) : Model * Step<Msg, RemoteEffect<Msg>> list
     | OpenModule ownerModuleId ->
         // Navigate the way a sidebar click does — the shell's
         // `NavigationRequest` bus dispatches the same `ModuleSelected`,
-        // so the route guard and the area derivation both apply.
-        NavigationRequest.request ownerModuleId
-        model, []
+        // so the route guard and the area derivation both apply. Emitted
+        // as a signal step so `update` performs no side effect inline.
+        model,
+        [
+            Do(
+                RemoteEffect.signal ("NavigationRequest.request " + ownerModuleId) (fun () ->
+                    NavigationRequest.request ownerModuleId)
+            )
+        ]
 
 // ─── View ────────────────────────────────────────────────────────
 

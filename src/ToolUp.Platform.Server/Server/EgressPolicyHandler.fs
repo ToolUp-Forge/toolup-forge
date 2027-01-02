@@ -211,6 +211,8 @@ module EgressEnforcement =
     // reachable from clients built with no container in hand (header
     // note), and a denial ledger is by nature process-wide. All writes
     // go through `gate`; reads of `binding` are a single reference read.
+    // (a) — compose-time process-lifetime egress binding, audit sink, and
+    // denial counter; egress tests reset via EgressEnforcement.reset.
     let private gate = obj ()
     let mutable private binding: EgressPolicyBinding = EgressPolicy.permitAllBinding
     let mutable private auditLog: IAuditLog = NoOpAuditLog()

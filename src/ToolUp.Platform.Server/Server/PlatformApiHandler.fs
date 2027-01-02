@@ -487,7 +487,7 @@ let teamApi (config: ServerConfig) (ctx: HttpContext) : TeamApi =
                                 match! ts.SetActiveTeam(UserId userId, TeamId teamId) with
                                 | Ok() -> ()
                                 | Error e ->
-                                    ActiveTeamPolicy.errorReporter
+                                    ActiveTeamPolicy.reportError
                                         userId
                                         (exn (sprintf "SetActiveTeam(%s, %s) refused: %s" userId teamId e))
                             else

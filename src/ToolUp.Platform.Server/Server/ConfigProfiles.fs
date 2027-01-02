@@ -53,11 +53,13 @@ exception ConfigProfileException of message: string
 // reason given in the header: the profile must be in force before the
 // logger exists, which is before any value a composition root could
 // thread through has been constructed.
+// (a) — startup process-lifetime profile registry; config tests reset via ConfigProfiles.reset.
 let mutable private declaredProfiles: ConfigProfile list = []
 
 // Whether selection has already run in this process. Declaring after
 // that point cannot affect anything, so it is refused rather than
 // accepted into a registry nobody will read again.
+// (a) — startup one-shot selection latch; config tests reset via ConfigProfiles.reset.
 let mutable private selectionRan = false
 
 /// The profiles a consumer has declared in this process, in declaration

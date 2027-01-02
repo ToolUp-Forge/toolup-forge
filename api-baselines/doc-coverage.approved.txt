@@ -144,7 +144,7 @@ ToolUp.Platform.Client 2241/5593
 ToolUp.Platform.Core 8532/17586
 ToolUp.Platform.Server 3265/5796
 ToolUp.Platform.Server.Audit 403/727
-ToolUp.Platform.Server.Config 440/733
+ToolUp.Platform.Server.Config 442/735
 ToolUp.Platform.Server.Infra 2476/4319
 ToolUp.Platform.Server.Jobs 1003/1841
 ToolUp.Platform.Server.Remoting 371/1038

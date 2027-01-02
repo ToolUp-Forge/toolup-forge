@@ -182,14 +182,15 @@ module internal ApiSeams =
     /// pattern as `requestServices` above.
     let requestScopeId = AsyncLocal<string>()
 
-    /// Phase 69l — process-wide memoised "is the registered
-    /// `IMetricsSink` actually a real sink?" flag. Resolved on the
-    /// first call where `requestServices.Value` is non-null. `IMetricsSink`
-    /// is registered as a Singleton ([`ComposeRuntimeServices.fs`])
-    /// so the cached value is correct for the process lifetime. A
-    /// `false` cached value means "the registered sink is
-    /// `NoOpMetricsSink` — the default-bridge can short-circuit
-    /// upstream of any allocation". Used by `defaultBridgeGate` below.
+    /// Process-wide memoised "is the registered `IMetricsSink` actually a real
+    /// sink?" flag. Resolved on the first call where `requestServices.Value`
+    /// is non-null. `IMetricsSink` is registered as a Singleton
+    /// ([`ComposeRuntimeServices.fs`]) so the cached value is correct for the
+    /// process lifetime. A `false` cached value means "the registered sink is
+    /// `NoOpMetricsSink` — the default-bridge can short-circuit upstream of
+    /// any allocation". Used by `defaultBridgeGate` below.
+    // (a) — process-lifetime memoised singleton check (NoOpMetricsSink
+    // short-circuit), no Expecto reset hazard.
     let mutable private metricsSinkActive: bool option = None
     let private metricsSinkActiveLock = obj ()
 
@@ -466,6 +467,8 @@ module internal ApiSeams =
 [<RequireQualifiedAccess>]
 module ServedApiRecords =
 
+    // (a) — compose-time mounted-API registry; tests exercising it reset via
+    // ServedApiRecords.resetForTests.
     let mutable private served: Type list = []
 
     /// Record a mounted API record. Idempotent — the same type mounted

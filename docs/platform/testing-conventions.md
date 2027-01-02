@@ -1282,7 +1282,15 @@ Two consequences worth knowing before you change either job:
 4. If (b), append a line to `CacheReset.invalidateAll`.
 5. Write the test using Strategy A (`do! CacheReset.invalidateAll ()`) or Strategy B (`testSequencedGroup`).
 
-The convention's enforcement is by audit and by code review — there is no compile-time gate (the F# language doesn't carry "this mutable is process-lifetime safe" as a type). The audit grep is cheap enough to run on every refactor that touches an SDK substrate file.
+The convention is enforced automatically by the architecture-fitness suite
+(`src/ToolUp.Platform.Tests/Contracts/ArchitectureFitness.fs` and
+`src/ToolUp.Platform.Tests/InProcess/ArchitectureFitnessTests.fs`): client-tier module-level
+`let mutable` bindings and global mutable collections are checked against the committed allow-list
+`ArchitectureFitness.clientMutableAllowList`, and every server-tier module-level `let mutable` under
+`src/` (outside client, build, CLI, and test trees) must carry either an explicit `// (a)`
+justification comment or a `__internal_resetForTests` helper registered in
+`CacheReset.invalidateAll`. An unlisted client global, a stale allow-list entry, or an unclassified
+or unregistered server mutable fails the fitness test.
 
 ## Documentation snippets are compiled (Phase 620)
 

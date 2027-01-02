@@ -89,6 +89,8 @@ let Kind = "Sql"
 [<Literal>]
 let DefaultMaxCommandTimeoutSeconds = 600
 
+// (a) — process-lifetime deployment ceiling set once at composition via
+// configureMaxCommandTimeout, read-only thereafter; no Expecto reset hazard.
 let mutable private maxCommandTimeoutSeconds = DefaultMaxCommandTimeoutSeconds
 
 /// Declare the deployment's command-timeout ceiling in seconds; a value that

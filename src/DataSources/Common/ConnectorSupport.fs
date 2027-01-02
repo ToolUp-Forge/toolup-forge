@@ -68,6 +68,8 @@ module ResultCap =
         MaxBytes = DefaultMaxBytes
     }
 
+    // (a) — process-lifetime deployment result cap set once at composition via
+    // ResultCap.configure, read-only thereafter; no Expecto reset hazard.
     let mutable private declared = defaults
 
     /// Declare the deployment's cap, once, at composition. A limit that is
