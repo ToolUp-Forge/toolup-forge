@@ -13,7 +13,8 @@
 /// paragraph marks) with per-author + timestamp attribution and
 /// document-unique revision ids; paragraph comment anchors lower to
 /// `w:commentRangeStart` / `End` + `w:commentReference` plus the
-/// comments part.
+/// comments part. Two tables that follow each other are kept apart by
+/// a separator paragraph, because Word joins them into one otherwise.
 module ToolUp.OpenXml.Emit
 
 open System
@@ -46,10 +47,12 @@ let private standardNamespaces = [
 /// Revision ids must be unique document-wide; one counter spans all
 /// `w:ins` / `w:del` the emission produces. Figure ordinals do the
 /// same job for `wp:docPr/@id` and for the relationship ids the
-/// drawing XML names — see `figureRelationshipId`.
+/// drawing XML names — see `figureRelationshipId`. Separator ordinals
+/// number the bookmarks that mark the paragraphs between tables.
 type private EmitContext = {
     mutable NextRevisionId: int
     mutable NextFigureOrdinal: int
+    mutable NextSeparatorOrdinal: int
     /// The main document part figure image parts are added to. Figure
     /// parts must be reached by a MAIN-DOCUMENT relationship — a
     /// package-root relationship (what `CustomPart` attaches) is not
@@ -66,6 +69,11 @@ module private EmitContext =
     let nextFigureOrdinal (ctx: EmitContext) : int =
         let ordinal = ctx.NextFigureOrdinal
         ctx.NextFigureOrdinal <- ordinal + 1
+        ordinal
+
+    let nextSeparatorOrdinal (ctx: EmitContext) : int =
+        let ordinal = ctx.NextSeparatorOrdinal
+        ctx.NextSeparatorOrdinal <- ordinal + 1
         ordinal
 
 // ─── Model walks (for generated parts) ───────────────────────────
@@ -569,6 +577,53 @@ let private emitFigure (ctx: EmitContext) (figure: FigureModel) : Wordprocessing
     paragraph.AppendChild run |> ignore
     paragraph
 
+// ─── The separator between two tables ────────────────────────────
+
+/// Added to a separator's ordinal to give its bookmark id. A bookmark's
+/// end names its start by that id, so it stays clear of the small ids
+/// Word gives the bookmarks carried through in an `OpaqueBlock`.
+[<Literal>]
+let private SeparatorBookmarkIdBase = 1_000_000_000
+
+/// What Word needs between two tables to keep them two: an empty
+/// paragraph, here with no spacing and the shortest line the format
+/// can state, a twentieth of a point. Word still draws the last border
+/// of one table and the first border of the next. It is not hidden
+/// text, which Word may leave out of the page.
+///
+/// The bookmark is how `Import` knows the paragraph from one a caller
+/// wrote; see `Import.TableSeparatorBookmark`.
+let private tableSeparator (ctx: EmitContext) : Wordprocessing.Paragraph =
+    let ordinal = EmitContext.nextSeparatorOrdinal ctx
+    let bookmarkId = string (SeparatorBookmarkIdBase + ordinal)
+
+    let spacing =
+        Wordprocessing.SpacingBetweenLines(
+            Before = StringValue "0",
+            After = StringValue "0",
+            Line = StringValue "1",
+            LineRule = EnumValue Wordprocessing.LineSpacingRuleValues.Exact
+        )
+
+    let props = Wordprocessing.ParagraphProperties()
+    props.AppendChild spacing |> ignore
+
+    let paragraph = Wordprocessing.Paragraph()
+    paragraph.AppendChild props |> ignore
+
+    paragraph.AppendChild(
+        Wordprocessing.BookmarkStart(
+            Id = StringValue bookmarkId,
+            Name = StringValue(sprintf "%s%d" Import.TableSeparatorBookmark ordinal)
+        )
+    )
+    |> ignore
+
+    paragraph.AppendChild(Wordprocessing.BookmarkEnd(Id = StringValue bookmarkId))
+    |> ignore
+
+    paragraph
+
 // ─── Block / table emission ──────────────────────────────────────
 
 let rec private emitBlock (ctx: EmitContext) (block: Block) : OpenXmlElement =
@@ -593,6 +648,17 @@ let rec private emitBlock (ctx: EmitContext) (block: Block) : OpenXmlElement =
         let element = container.FirstChild
         element.Remove()
         element
+
+/// Append a block to the body or to a cell, behind a separator where
+/// it is a table and a table stands before it.
+and private appendBlock (ctx: EmitContext) (container: OpenXmlCompositeElement) (block: Block) : unit =
+    let element = emitBlock ctx block
+
+    match container.LastChild, element with
+    | (:? Wordprocessing.Table), (:? Wordprocessing.Table) -> container.AppendChild(tableSeparator ctx) |> ignore
+    | _ -> ()
+
+    container.AppendChild element |> ignore
 
 and private emitTable (ctx: EmitContext) (table: TableModel) : OpenXmlElement =
     let tbl = Wordprocessing.Table()
@@ -632,7 +698,7 @@ and private emitTable (ctx: EmitContext) (table: TableModel) : OpenXmlElement =
             |> Option.iter (fun raw -> tc.AppendChild(Wordprocessing.TableCellProperties raw) |> ignore)
 
             for cellBlock in cell.Blocks do
-                tc.AppendChild(emitBlock ctx cellBlock) |> ignore
+                appendBlock ctx tc cellBlock
 
             // WordprocessingML requires every cell to end with a
             // paragraph.
@@ -658,7 +724,7 @@ let private ensureParagraphProperties (p: Wordprocessing.Paragraph) : Wordproces
 
 let private emitSection (ctx: EmitContext) (body: Wordprocessing.Body) (section: Section) (isLast: bool) =
     for block in section.Blocks do
-        body.AppendChild(emitBlock ctx block) |> ignore
+        appendBlock ctx body block
 
     if isLast then
         // The final section's properties sit directly under w:body.
@@ -752,6 +818,7 @@ let private toStreamCore (model: DocModel) (stream: Stream) : unit =
     let ctx = {
         NextRevisionId = 1
         NextFigureOrdinal = 1
+        NextSeparatorOrdinal = 1
         MainPart = main
     }
 

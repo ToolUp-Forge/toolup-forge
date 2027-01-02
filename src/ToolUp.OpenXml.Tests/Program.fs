@@ -13,6 +13,7 @@ let private registeredTests =
     testList "ToolUp.OpenXml.Tests" [
         ImportTests.tests
         RoundTripTests.tests
+        AdjacentTablesTests.tests
         CustomPartTests.tests
         RevisionTests.tests
         FigureTests.tests

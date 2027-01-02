@@ -16,8 +16,9 @@
 ///
 /// Deliberately not reported: spec noise with no document content —
 /// `w:proofErr` spell-check markers, `w:lastRenderedPageBreak`
-/// pagination hints, and `w:bookmarkEnd` (each bookmark is reported
-/// once, at its `w:bookmarkStart`).
+/// pagination hints, `w:bookmarkEnd` (each bookmark is reported
+/// once, at its `w:bookmarkStart`), and the separator `Emit` writes
+/// between two tables, which is not a block of the document.
 module ToolUp.OpenXml.Import
 
 open System
@@ -321,6 +322,39 @@ let private importParagraph
 
     paragraph, numberingReference pPr, sectPr
 
+// ─── The separator between two tables ────────────────────────────
+
+/// Names the bookmark that marks the separator paragraph `Emit` writes
+/// between two tables; a number follows, because Word keeps one
+/// bookmark of a name. A bookmark is the mark because Word keeps it
+/// when it saves the file, which it does not do for a paragraph's
+/// revision-save or paragraph id, and because `ParagraphModel` cannot
+/// hold one, so no paragraph a caller wrote carries it. The leading
+/// underscore hides it from Word's bookmark list.
+[<Literal>]
+let internal TableSeparatorBookmark = "_TuTableSeparator"
+
+/// The separator as written, or as Word saved it. It is dropped only
+/// where `Emit` would write it again: directly between two tables,
+/// with nothing of the document in it. One that somebody has since
+/// typed into, given a section break or marked as a tracked change
+/// imports as a paragraph, and so does one that something other than
+/// a table now stands beside.
+let private isTableSeparator (p: Wordprocessing.Paragraph) : bool =
+    let marked (bookmark: Wordprocessing.BookmarkStart) =
+        stringValue bookmark.Name
+        |> Option.exists (fun name -> name.StartsWith(TableSeparatorBookmark, StringComparison.Ordinal))
+
+    p.PreviousSibling() :? Wordprocessing.Table
+    && p.NextSibling() :? Wordprocessing.Table
+    && p.Elements<Wordprocessing.BookmarkStart>() |> Seq.exists marked
+    && p.ChildElements
+       |> Seq.forall (function
+           | :? Wordprocessing.ParagraphProperties as props ->
+               isNull props.SectionProperties && (paragraphMarkRevision props).IsNone
+           | :? Wordprocessing.BookmarkStart as bookmark -> marked bookmark
+           | other -> other :? Wordprocessing.BookmarkEnd)
+
 // ─── Block / table import (mutually recursive via cells) ─────────
 
 let rec private importTable
@@ -391,13 +425,15 @@ let rec private importTable
 /// Classify one body-level (or cell-level) element. Returns the
 /// block plus the `w:sectPr` when the element was a section-break
 /// paragraph; `None` for elements that produce no block (the
-/// body-level `w:sectPr`, handled by the caller).
+/// body-level `w:sectPr`, handled by the caller, and the separator
+/// between two tables).
 and private importBlockElement
     (residue: ResizeArray<ResidueEntry>)
     (location: string)
     (el: OpenXmlElement)
     : (Block * Wordprocessing.SectionProperties option) option =
     match el with
+    | :? Wordprocessing.Paragraph as p when isTableSeparator p -> None
     | :? Wordprocessing.Paragraph as p ->
         let paragraph, numbering, sectPr = importParagraph residue location p
         Some(Block.classify numbering paragraph, sectPr)

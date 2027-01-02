@@ -99,7 +99,8 @@ line — naming every element outside the model's vocabulary:
 
 Spec noise with no document content (`w:proofErr`, `w:lastRenderedPageBreak`,
 `w:bookmarkEnd` — each bookmark is reported once at its start marker) is
-deliberately not reported.
+deliberately not reported. Neither is the separator the writer puts between two tables
+(see *Two tables in a row* below).
 
 ## Tracked changes
 
@@ -112,6 +113,29 @@ formatting. Emission allocates document-unique revision ids and stamps
 `w:author` + `w:date` on every `w:ins` / `w:del`. Whole-paragraph insert / delete
 also marks the paragraph mark (`w:pPr/w:rPr/w:ins|w:del`), so accepting the
 change adds / removes the paragraph itself.
+
+## Two tables in a row
+
+Word joins two tables that have nothing between them into one. So where a `Table` block
+directly follows another, in the body or in a table cell, `Emit` writes a separator between
+them, and the document opens in Word as the tables it was given. There is no block to add and
+no flag to pass.
+
+The separator is an empty paragraph with no spacing and a line a twentieth of a point high,
+the smallest the format can state. What a reader sees is the last border of one table and the
+first border of the next, touching. Space between two tables is still the caller's: put a
+paragraph there, and no separator is written.
+
+The separator holds a bookmark named `_TuTableSeparator` and a number, which is how `Import`
+knows it from an empty paragraph a caller wrote. Word keeps that bookmark when it saves the
+file. `Import` drops the separator, so a written document reads back as the blocks it was
+given, and returns every other empty paragraph as before. A separator that somebody has typed
+into, given a section break, or marked as a tracked change imports as a paragraph, as does one
+that no longer stands directly between two tables.
+
+The writer adds two other paragraphs, and these do read back as blocks: the one that closes a
+table cell whose last block is not a paragraph, and the one that carries the section break of
+a section, other than the last, whose last block is not a paragraph.
 
 ## Documented edges
 
