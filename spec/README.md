@@ -1,6 +1,6 @@
 # forge composition profile
 
-This folder publishes **forge's composition profile**, `server-app-host` 8.27: the vocabulary a composition carries when
+This folder publishes **forge's composition profile**, `server-app-host` 8.28: the vocabulary a composition carries when
 forge is the evaluator it reduces to. It is a profile of the
 [App-composition wire specification](https://github.com/Fuaran-Build/fuaran-app-composition-specification), format
 version 1, which registers it in its §8.5 and names this folder as its home. forge is the evaluator Fuaran app
@@ -136,6 +136,12 @@ recipient of a send reads another's address. No composition changes.
 approved outputs, `extendedPreview` and `refitPreview` are previews, an unapproved preview cited in a published
 narrative is refused by name, and a verified preview figure in chat carries its run mode on the verdict and shows it on
 the surface. Every 8.26 composition is valid at 8.27 under those defaults.
+8.28 lets a `groundedNarrative` declare which reference kinds it may cite (`referenceKinds`, over the closed
+vocabulary `fact`, `calc`, `fcst`, `view`, `knowledge` and `mfact`), reducing to
+`GroundedNarrativeDefinition.withReferenceKinds`: omitting it leaves `GroundedNarrativeDefinition.defaultReferenceKinds`
+in force (excluding `mfact`), naming `mfact` without a `modelledFacts` node is refused under
+`narrative-modelled-facts-absent`, an unknown kind is refused under `token-unregistered`, and an empty list or repeated
+kind is refused under `narrative-malformed`. Every 8.27 composition keeps its bytes and its verdict at 8.28.
 
 ## Licence
 

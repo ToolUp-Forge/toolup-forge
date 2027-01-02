@@ -3,7 +3,7 @@
   "formatVersion": 1,
   "profile": "server-app-host",
   "profileKind": "vocabulary",
-  "profileVersion": "8.27",
+  "profileVersion": "8.28",
   "registry": "../registry.json",
   "conformanceFamilies": [
     "document",
@@ -3673,6 +3673,64 @@
       "reject": "token-unregistered",
       "detect": "profile",
       "description": "A modelledFacts node whose assistantRunModes is draftOnly, outside section P2.38's closed vocabulary of approvedOnly and includingPreviews. The ai layer and the fact tier are composed, so the vector exhibits this class alone."
+    },
+    {
+      "id": "profile-server-app-host/grounded-narrative-reference-kinds",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "round-trip",
+      "file": "profile-server-app-host/grounded-narrative-reference-kinds.json",
+      "sha256": "0ab64211fdee9d515d40a50bf3b31a1eba7399d6fdbbb4628adc6110f85f3076",
+      "description": "Two grounded narratives over one modelledFacts store (8.28, section P3.4, section P2.39): executive-briefing declares referenceKinds naming fact, calc, fcst, view, knowledge and mfact (opting into published model outputs), while daily-actuals omits referenceKinds so GroundedNarrativeDefinition.defaultReferenceKinds applies and excludes mfact. Synthetic."
+    },
+    {
+      "id": "profile-server-app-host/reject-narrative-modelled-facts-absent",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-narrative-modelled-facts-absent.json",
+      "sha256": "65e23e128cfabdaa3bdcb90d10f1e4cf82e237c4893439eb4ab4d678513b2405",
+      "reject": "narrative-modelled-facts-absent",
+      "detect": "profile",
+      "description": "A groundedNarrative whose referenceKinds names mfact in a composition carrying no modelledFacts node (section P4.138). All tokens are registered, non-empty and distinct, so the vector exhibits narrative-modelled-facts-absent alone."
+    },
+    {
+      "id": "profile-server-app-host/reject-narrative-reference-kind-unknown",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-narrative-reference-kind-unknown.json",
+      "sha256": "e9339b0b97411dcd67f7a78bb8fcdde6b113978d3d00a571dc0a0401c3975edb",
+      "reject": "token-unregistered",
+      "detect": "profile",
+      "description": "A groundedNarrative whose referenceKinds carries calendar, outside section P2.39's closed vocabulary of fact, calc, fcst, view, knowledge and mfact. The list is non-empty and distinct and names no mfact, so the vector exhibits token-unregistered alone."
+    },
+    {
+      "id": "profile-server-app-host/reject-narrative-reference-kinds-empty",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-narrative-reference-kinds-empty.json",
+      "sha256": "e8141150886c556785f89493c7f37e3b0f7588536902c9c3c79e042788949801",
+      "reject": "narrative-malformed",
+      "detect": "profile",
+      "description": "A groundedNarrative whose referenceKinds is the empty array [] (section P3.4, section P4.24): omitting the member says the default set, so an empty list is refused as narrative-malformed alone."
+    },
+    {
+      "id": "profile-server-app-host/reject-narrative-reference-kinds-duplicate",
+      "family": "profile-server-app-host",
+      "profile": "server-app-host",
+      "home": "server-app-host",
+      "kind": "reject",
+      "file": "profile-server-app-host/reject-narrative-reference-kinds-duplicate.json",
+      "sha256": "11118f0021164b1dc7d9d691adc2f1094a0c91495c367406a2df3e483d1208d0",
+      "reject": "narrative-malformed",
+      "detect": "profile",
+      "description": "A groundedNarrative whose referenceKinds repeats mfact over a composed modelledFacts node (section P4.24): every token is registered and the store is present, so the vector exhibits narrative-malformed alone."
     },
     {
       "id": "profile-server-app-host/environment-every-demand",
