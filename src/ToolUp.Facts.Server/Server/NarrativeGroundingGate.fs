@@ -1292,23 +1292,37 @@ module NarrativeGrounding =
                           not (statesValue s renderings value asFraction)
                       | _ -> true
 
+        let undeclaredKind (reference: string) : (string * string) option =
+            match options.Narrative with
+            | None -> None
+            | Some narrative ->
+                let kind, _ = referenceKind reference
+
+                if narrative.ReferenceKinds.Contains kind then
+                    None
+                else
+                    Some(narrative.Key, kind)
+
         let judgeReference (loc: string) (claim: string) (reference: string) (stated: string option) =
-            match resolve reference with
-            | _ when groundsNoFigure reference stated -> [ offence loc claim (KnowledgeGroundsNoFigure reference) ]
-            | GroundingUnresolved -> [ offence loc claim (UnresolvedReference reference) ]
-            | GroundingUnregisteredKind kind -> [ offence loc claim (UnregisteredReferenceKind(kind, reference)) ]
-            | GroundingWithheld policyRef -> [ offence loc claim (UndisclosableReference(reference, policyRef)) ]
-            | GroundingUnapprovedRunMode runMode -> [
-                offence loc claim (UnapprovedModelledRunMode(reference, runMode))
-              ]
-            | GroundingSuperseded head -> [ offence loc claim (SupersededReference(reference, head)) ]
-            | GroundingForecast statement -> judgeForecast (offence loc claim) reference stated statement
-            | GroundingCurrent(renderings, value, asFraction) ->
-                match stated with
-                | Some s when not (statesValue s renderings value asFraction) ->
-                    let current = renderings |> List.tryHead |> Option.defaultValue "no stated form"
-                    [ offence loc claim (MisstatedValue(reference, s, current)) ]
-                | _ -> []
+            match undeclaredKind reference with
+            | Some(narrativeKey, kind) -> [ offence loc claim (UndeclaredReferenceKind(narrativeKey, kind, reference)) ]
+            | None ->
+                match resolve reference with
+                | _ when groundsNoFigure reference stated -> [ offence loc claim (KnowledgeGroundsNoFigure reference) ]
+                | GroundingUnresolved -> [ offence loc claim (UnresolvedReference reference) ]
+                | GroundingUnregisteredKind kind -> [ offence loc claim (UnregisteredReferenceKind(kind, reference)) ]
+                | GroundingWithheld policyRef -> [ offence loc claim (UndisclosableReference(reference, policyRef)) ]
+                | GroundingUnapprovedRunMode runMode -> [
+                    offence loc claim (UnapprovedModelledRunMode(reference, runMode))
+                  ]
+                | GroundingSuperseded head -> [ offence loc claim (SupersededReference(reference, head)) ]
+                | GroundingForecast statement -> judgeForecast (offence loc claim) reference stated statement
+                | GroundingCurrent(renderings, value, asFraction) ->
+                    match stated with
+                    | Some s when not (statesValue s renderings value asFraction) ->
+                        let current = renderings |> List.tryHead |> Option.defaultValue "no stated form"
+                        [ offence loc claim (MisstatedValue(reference, s, current)) ]
+                    | _ -> []
 
         // An authorised calculation, a declared forecast, a view figure or a
         // published model output the document cites is an admission too, and
@@ -1732,19 +1746,29 @@ type FactNarrativeGroundingGate
         |> Array.choose (fun (r, _, record) -> record |> Option.map (fun record -> r, record))
         |> Map.ofArray
 
-    /// How every reference `document` cites resolves in `scope` for
-    /// `principal` at `surface`, the subject of each current Fact and
-    /// published model output, and the record of each authorised calculation,
-    /// declared or model-backed forecast, view figure and published model
-    /// output that holds.
+    let admitsKind (options: GroundingCheckOptions) (kind: string) : bool =
+        match options.Narrative with
+        | None -> true
+        | Some narrative -> narrative.ReferenceKinds.Contains kind
+
+    /// How every reference `document` cites (whose kind `options` admits)
+    /// resolves in `scope` for `principal` at `surface`, the subject of each
+    /// current Fact and published model output, and the record of each
+    /// authorised calculation, declared or model-backed forecast, view figure
+    /// and published model output that holds. References of kinds the narrative
+    /// does not declare are skipped before any store is read and refused by
+    /// `NarrativeGrounding.judgeWith`.
     let resolving
         (scope: ResolvedScope)
         (principal: string)
         (surface: FactEgressSurface)
+        (options: GroundingCheckOptions)
         (document: NarrativeDocument)
         =
         async {
-            let references = NarrativeGrounding.references document
+            let references =
+                NarrativeGrounding.references document
+                |> List.filter (fun r -> admitsKind options (fst (NarrativeGrounding.referenceKind r)))
 
             let factIds, declared =
                 references
@@ -1915,7 +1939,7 @@ type FactNarrativeGroundingGate
         (options: GroundingCheckOptions)
         =
         async {
-            let! resolve, subjectOf, _, _, _, _, _ = resolving scope principal surface document
+            let! resolve, subjectOf, _, _, _, _, _ = resolving scope principal surface options document
             return NarrativeGrounding.checkWith policy resolve subjectOf options document
         }
 
@@ -2443,7 +2467,7 @@ type FactNarrativeGroundingGate
         // rather than sealed either way.
         member _.CertifyWith(scope, principal, surface, narrativeId, document, options, citations) = async {
             let! resolve, subjectOf, records, forecastRecords, modelRecords, viewRecords, publishedRecords =
-                resolving scope principal surface document
+                resolving scope principal surface options document
 
             match NarrativeGrounding.admissionsWith policy resolve subjectOf options document with
             | Error offences ->

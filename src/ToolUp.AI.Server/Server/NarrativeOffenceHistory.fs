@@ -103,7 +103,8 @@ module NarrativeOffenceClassifier =
         | MetricWithoutReference
         | KnowledgeGroundsNoFigure _ -> NarrativeOffenceClass.UnreferencedNumber
         | UnresolvedReference _
-        | UnregisteredReferenceKind _ -> NarrativeOffenceClass.MisattributedReference
+        | UnregisteredReferenceKind _
+        | UndeclaredReferenceKind _ -> NarrativeOffenceClass.MisattributedReference
         | SupersededReference _ -> NarrativeOffenceClass.Superseded
         | UndisclosableReference _
         | UnapprovedModelledRunMode _ -> NarrativeOffenceClass.Withheld
@@ -117,6 +118,8 @@ module NarrativeOffenceClassifier =
         @"a metric with no reference", Some NarrativeOffenceClass.UnreferencedNumber
         @"reference '.*?' does not resolve", Some NarrativeOffenceClass.MisattributedReference
         @"reference '.*?' names kind '.*?', which is not a registered citable reference kind",
+        Some NarrativeOffenceClass.MisattributedReference
+        @"reference '.*?' names kind '.*?', which narrative '.*?' does not declare as a citable reference kind",
         Some NarrativeOffenceClass.MisattributedReference
         @"reference '.*?' is superseded(?: by '.*?')?", Some NarrativeOffenceClass.Superseded
         @"reference '.*?' is not disclosable here under policy .*?", Some NarrativeOffenceClass.Withheld

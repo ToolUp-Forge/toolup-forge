@@ -4556,11 +4556,13 @@ let private wording (version: int) (prompt: string) : GroundingInstruction = {
 let private firstDraft (instruction: GroundingInstruction option) : GroundingCheckOptions = {
     Instruction = instruction
     LateStage = false
+    Narrative = None
 }
 
 let private lateStage (instruction: GroundingInstruction option) : GroundingCheckOptions = {
     Instruction = instruction
     LateStage = true
+    Narrative = None
 }
 
 let private subjectFacts: Map<string, string> =
@@ -6211,6 +6213,182 @@ let periodLabelTests =
         }
     ]
 
+// ── Per-narrative citable reference kinds ─────────────────────────
+
+let referenceKindTests =
+    testList "per-narrative citable reference kinds" [
+
+        test
+            "a definition that states no kinds defaults to observed facts, calculations, forecasts, views and knowledge" {
+            Expect.equal
+                summaryRun.ReferenceKinds
+                (set [
+                    NarrativeCitation.FactKind
+                    AuthorisedCalculation.ReferenceKind
+                    DeclaredForecast.ReferenceKind
+                    NarrativeFacts.CitationRef.ViewKind
+                    NarrativeCitation.KnowledgeKind
+                ])
+                "defaultReferenceKinds excludes mfact and custom kinds"
+
+            Expect.isFalse
+                (GroundedNarrativeDefinition.admitsReferenceKind NarrativeFacts.CitationRef.ModelledFactKind summaryRun)
+                "mfact is not admitted by default"
+
+            let withModelled =
+                summaryRun
+                |> GroundedNarrativeDefinition.withCitableReferenceKinds [
+                    NarrativeFacts.CitationRef.ModelledFactKind
+                    "calendar"
+                ]
+
+            Expect.isTrue
+                (GroundedNarrativeDefinition.admitsReferenceKind
+                    NarrativeFacts.CitationRef.ModelledFactKind
+                    withModelled)
+                "withCitableReferenceKinds admits mfact"
+
+            Expect.isTrue (GroundedNarrativeDefinition.admitsReferenceKind "calendar" withModelled) "and a custom kind"
+
+            Expect.isTrue
+                (GroundedNarrativeDefinition.admitsReferenceKind AuthorisedCalculation.ReferenceKind withModelled)
+                "while preserving defaultReferenceKinds"
+
+            match
+                GroundedNarrativeDefinition.reword "Updated prompt." [ "summary", "Updated guidance." ] summaryRun
+            with
+            | Ok reworded ->
+                Expect.equal
+                    reworded.ReferenceKinds
+                    summaryRun.ReferenceKinds
+                    "reword preserves ReferenceKinds so saved overrides cannot widen citable kinds"
+            | Error why -> failtestf "reword failed: %s" why
+        }
+
+        test
+            "a custom ICitableReferenceKind is refused for a narrative that does not declare it, and admitted when declared" {
+            let fixture = gateFixture ()
+            let scope = TestScope.resolved "team-cal-per-narrative"
+
+            let undeclared = summaryRun
+
+            let declared =
+                summaryRun
+                |> GroundedNarrativeDefinition.withCitableReferenceKinds [ "calendar" ]
+
+            let doc = docOf [ para [ metric "Launch" "5 May" (Some "calendar:launch") ] ]
+
+            let checkFor (definition: GroundedNarrativeDefinition) =
+                GroundingCheck.run
+                    fixture.Gate
+                    scope
+                    "reader"
+                    FactNarrativePublication
+                    {
+                        GroundingCheckOptions.none with
+                            Narrative = Some(GroundingNarrative.ofDefinition definition)
+                    }
+                    doc
+                |> Async.RunSynchronously
+
+            Expect.equal
+                (reasonsOf (checkFor undeclared))
+                [ UndeclaredReferenceKind(undeclared.Key, "calendar", "calendar:launch") ]
+                "undeclared custom kind is refused naming the narrative and the kind"
+
+            match checkFor declared with
+            | Grounded [ citation ] ->
+                Expect.equal citation.ReferenceKind "calendar" "declared custom kind resolves normally"
+            | other -> failtestf "declared custom kind must pass, got %A" other
+        }
+
+        test
+            "withReferenceKinds can restrict a narrative to raw observed facts, withholding calculation and forecast tools and refusing calc: citations" {
+            let factsOnly =
+                summaryRun
+                |> GroundedNarrativeDefinition.withReferenceKinds [ NarrativeCitation.FactKind ]
+
+            Expect.equal
+                factsOnly.ReferenceKinds
+                (set [ NarrativeCitation.FactKind ])
+                "only observed facts remain admitted"
+
+            Expect.isFalse
+                (admitsTool factsOnly AuthorisedCalculation.ToolName)
+                "calculate is withheld when calc is refused"
+
+            Expect.isFalse (admitsTool factsOnly DeclaredForecast.ToolName) "forecast is withheld when fcst is refused"
+
+            Expect.isFalse
+                (admitsTool factsOnly "forecast_with_model")
+                "forecast_with_model is withheld when fcst is refused"
+
+            Expect.isFalse
+                (admitsTool factsOnly KnowledgeToolName)
+                "read_knowledge is withheld when knowledge is refused"
+
+            Expect.isTrue (admitsTool factsOnly "query_facts") "query_facts remains offered"
+
+            let prompt = systemPrompt factsOnly [ "query_facts" ]
+
+            Expect.stringContains
+                prompt
+                "This report may cite fact references (by bare id) only; every kind:id reference is refused."
+                "the instruction tells the model only bare fact references are admitted"
+
+            let calendarTool: AIToolDefinition * (Microsoft.AspNetCore.Http.HttpContext -> string -> Async<string>) =
+                {
+                    FactQueryTool.definition with
+                        Name = "lookup_calendar"
+                        Description = "Read calendar events"
+                        Parameters = []
+                },
+                fun _ _ -> async { return "{}" }
+
+            let source = sourceForKind "calendar" [ calendarTool ]
+            Expect.isEmpty (source.ToolsFor summaryRun) "sourceForKind withholds tool from undeclared narrative"
+
+            Expect.equal
+                (source.ToolsFor(
+                    summaryRun
+                    |> GroundedNarrativeDefinition.withCitableReferenceKinds [ "calendar" ]
+                 )
+                 |> List.map (fst >> _.Name))
+                [ "lookup_calendar" ]
+                "sourceForKind offers tool to declaring narrative"
+        }
+
+        test "a requested projection citing an undeclared kind is refused by name on the run's projection refusals" {
+            let deployment =
+                deployFor
+                    (summaryRun
+                     |> GroundedNarrativeDefinition.withRequestBuilder "modelled-table" (fun _ _ -> async {
+                         return
+                             Ok [
+                                 para [ metric "Modelled revenue" "1.25m" (Some("mfact:" + String('a', 64))) ]
+                             ]
+                     }))
+                    (fun id rendering -> answerWith [ citing id rendering ] [ """{"kind":"modelled-table"}""" ])
+
+            match run deployment with
+            | GroundedNarrativePublished _ ->
+                let refusals =
+                    (lastRow deployment).GetProperty("ProjectionRefusals").EnumerateArray()
+                    |> Seq.map _.GetString()
+                    |> List.ofSeq
+
+                match refusals with
+                | [ refusal ] ->
+                    Expect.stringContains refusal "kind 'mfact'" "names the refused kind"
+                    Expect.stringContains refusal summaryRun.Key "names the narrative"
+                | other -> failtestf "expected one projection refusal, got %A" other
+            | other ->
+                failtestf
+                    "expected publication with projection refused, got %s"
+                    (GroundedNarrativeOutcome.describe other)
+        }
+    ]
+
 let tests =
     testList "Phase 985 — grounded narrative generation" [
         pureGateTests
@@ -6230,4 +6408,5 @@ let tests =
         admissionTests
         keyPositionTests
         periodLabelTests
+        referenceKindTests
     ]

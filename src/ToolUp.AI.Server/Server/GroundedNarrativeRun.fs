@@ -417,10 +417,20 @@ let knowledgeRule (toolName: string) : string =
         "To say why a figure moved when the reason is written down, call %s with what you are looking for, and cite the passage it returns as [[label|citation|knowledge:...]], with the citation exactly as it was returned. A passage gives context and never a figure: a figure cited to knowledge is refused, and every figure is still cited to its fact."
         toolName
 
-/// The name of the modelled-fact tool a source gives a narrative run, the
-/// fact tier's `query_modelled_facts`.
+/// The name of the modelled-fact query tool a source gives a narrative run,
+/// the fact tier's `query_modelled_facts`.
 [<Literal>]
 let private ModelledFactToolName = "query_modelled_facts"
+
+/// The name of the modelled-fact listing tool, the fact tier's
+/// `list_modelled_fact_models`.
+[<Literal>]
+let private ModelledFactListToolName = "list_modelled_fact_models"
+
+/// The name of the model-line forecast tool, the fact tier's
+/// `forecast_with_model`.
+[<Literal>]
+let private ModelForecastToolName = "forecast_with_model"
 
 /// The instruction a run given the modelled-fact tool adds: a model's
 /// published output is cited as `mfact:`, never by a bare id. A run without
@@ -429,6 +439,41 @@ let private modelledFactRule (toolName: string) : string =
     sprintf
         "To state a figure a model estimated, call %s and cite the record it returns as [[label|value|mfact:...]], with the reference and the value exactly as they were returned, and say the figure is modelled. An observed figure is cited by its fact's id, never as mfact:, and a modelled one never by a bare id: either is refused."
         toolName
+
+/// The instruction line naming the reference kinds `definition` may cite and
+/// warning that every other reference kind is refused.
+let referenceKindsRule (definition: GroundedNarrativeDefinition) : string =
+    let nonFactKinds =
+        definition.ReferenceKinds
+        |> Set.remove NarrativeCitation.FactKind
+        |> Set.toList
+        |> List.sort
+
+    match nonFactKinds with
+    | [] -> "This report may cite fact references (by bare id) only; every kind:id reference is refused."
+    | kinds ->
+        sprintf
+            "This report may cite references of these kinds only: fact (by bare id), %s; every other reference kind is refused."
+            (String.concat ", " kinds)
+
+/// The reference kind a built-in narrative tool yields or lists exclusively, or
+/// `None` for a tool that reads observed facts or no reference kind of its own.
+let toolReferenceKind (toolName: string) : string option =
+    match toolName with
+    | AuthorisedCalculation.ToolName -> Some AuthorisedCalculation.ReferenceKind
+    | DeclaredForecast.ToolName
+    | ModelForecastToolName -> Some DeclaredForecast.ReferenceKind
+    | KnowledgeToolName -> Some NarrativeCitation.KnowledgeKind
+    | ModelledFactToolName
+    | ModelledFactListToolName -> Some NarrativeFacts.CitationRef.ModelledFactKind
+    | _ -> None
+
+/// Whether `definition` may be offered `toolName`: every tool that yields or
+/// lists only a reference kind `definition` does not declare is withheld.
+let admitsTool (definition: GroundedNarrativeDefinition) (toolName: string) : bool =
+    match toolReferenceKind toolName with
+    | Some kind -> GroundedNarrativeDefinition.admitsReferenceKind kind definition
+    | None -> true
 
 /// The instruction the model works from: the definition's wording (the
 /// declared one, or an administrator's in its place), then `rulesFor` it.
@@ -457,6 +502,8 @@ let systemPrompt (definition: GroundedNarrativeDefinition) (toolNames: string li
             "Read the figures with your tools (%s). Each fact has an id and a canonical rendering."
             (String.concat ", " toolNames)
     )
+
+    line (referenceKindsRule definition)
 
     if List.contains AuthorisedCalculation.ToolName toolNames then
         line (calculationRule AuthorisedCalculation.ToolName)
@@ -994,6 +1041,7 @@ module GroundedRepair =
         | IncompleteForecast _ -> "a forecast not stated with its label, period and accuracy"
         | KnowledgeGroundsNoFigure _ -> "a figure that cites a document rather than a recorded fact"
         | UnapprovedModelledRunMode _ -> "a figure from a preview model run where only approved outputs are published"
+        | UndeclaredReferenceKind _ -> "a figure citing a kind of reference this report does not admit"
 
     /// The note a report published with withheld claims carries: each
     /// withheld claim's place (the section by its heading, the kind of unit
@@ -1437,6 +1485,7 @@ let private withLost (lost: string list) (reason: string) : string =
 let private checkOptions (wording: ResolvedWording) (lateStage: bool) : GroundingCheckOptions = {
     Instruction = Some(GroundingInstruction.ofDefinition wording.Version wording.Definition)
     LateStage = lateStage
+    Narrative = Some(GroundingNarrative.ofDefinition wording.Definition)
 }
 
 /// Tools a run gives the model for one narrative, beside the tools its
@@ -1449,6 +1498,20 @@ type IGroundedNarrativeToolSource =
     abstract ToolsFor:
         definition: GroundedNarrativeDefinition -> (AIToolDefinition * (HttpContext -> string -> Async<string>)) list
 
+/// A tool source that offers `tools` only to narratives whose
+/// `ReferenceKinds` admits `kind`.
+let sourceForKind
+    (kind: string)
+    (tools: (AIToolDefinition * (HttpContext -> string -> Async<string>)) list)
+    : IGroundedNarrativeToolSource =
+    { new IGroundedNarrativeToolSource with
+        member _.ToolsFor definition =
+            if GroundedNarrativeDefinition.admitsReferenceKind kind definition then
+                tools
+            else
+                []
+    }
+
 type GroundedNarrativeRunner
     (
         services: IServiceProvider,
@@ -1458,10 +1521,12 @@ type GroundedNarrativeRunner
     ) =
 
     /// The tools `definition`'s run gives the model: the composition's, then
-    /// each source's for that narrative.
+    /// each source's for that narrative, withholding any tool that yields or
+    /// lists only a reference kind `definition` does not declare.
     let toolsFor (definition: GroundedNarrativeDefinition) =
         options.Tools
         @ (sources |> List.collect (fun source -> source.ToolsFor definition))
+        |> List.filter (fun (tool, _) -> admitsTool definition tool.Name)
 
     /// Write one row of a run on the trail. A row that cannot be written ends
     /// nothing: the run is a decision already taken, or money already spent.
@@ -1740,7 +1805,20 @@ type GroundedNarrativeRunner
                                 CanonicalUrl = None
                             }
 
-                            match! gate.Check(context.Scope, definition.Principal, definition.Surface, probe) with
+                            let probeOptions = {
+                                GroundingCheckOptions.none with
+                                    Narrative = Some(GroundingNarrative.ofDefinition definition)
+                            }
+
+                            match!
+                                GroundingCheck.run
+                                    gate
+                                    context.Scope
+                                    definition.Principal
+                                    definition.Surface
+                                    probeOptions
+                                    probe
+                            with
                             | Grounded _ -> drawn.Add((sectionId, elements))
                             | Ungrounded offences ->
                                 offences
