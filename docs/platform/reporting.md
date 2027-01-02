@@ -496,6 +496,74 @@ A grounded narrative as a report has two producers, and
 `GroundedNarrativeProducer.fromLatest` delivers the narrative the run last published, once per
 publication, with no model call; `GroundedNarrativeProducer.create` runs the model on every tick.
 
+## When a number in a table is a name
+
+A narrative that is checked by the grounding gate may state no number without a reference
+([grounded-narratives.md](grounded-narratives.md)). A subject's own name can hold one: a price band `30-50`, a product
+`House Blend 500g Tin`, a code `4011`, a shop called `Twelve Oaks`. This section says exactly when such a number is read
+as a name, and why that lets no figure through.
+
+**The rule.** A label is a name only when all three hold:
+
+1. **It sits where a name goes.** That is the first cell of a table row, a table's column header, or the key of a
+   key/value grid, and the cell holds text and nothing else.
+2. **The figures beside it are cited, and every one is about one subject.** The references are those of the same row,
+   column or entry. The gate reads each one again for the narrative's reader, and takes the subject from what it read: a
+   fact, a published model output, or a point of a registered view.
+3. **The whole label is that subject's name.** It equals the subject's last member, or a run of whole members that ends
+   with the last one, joined `a>b` or `a > b`. A fact's readable key, `hierarchy/a>b`, is its name too. Spacing aside,
+   the match is exact.
+
+Nothing about how a label looks is considered. `30-50` is a name in the row of the band `30-50`, and a figure
+everywhere else.
+
+**What an author would need to abuse it.** The author is whoever writes the document: a model, or code drawing for one.
+To pass a figure as a name, the author would have to make the gate re-read, from the reference beside the figure, a
+subject whose member is exactly that figure. An author controls the text and which references it cites. It does not
+control what a reference reads back as:
+
+- a fact's subject is written by the process that publishes the facts, and is part of what the fact's id is computed
+  from, so a changed subject is a different fact;
+- a published model output's subject is read from its stored record;
+- a view point's subject is found by evaluating the registered view again. A reference naming a point the view does not
+  answer resolves to nothing, and the whole document is refused.
+
+So the only numbers that pass are names the deployment's own data already holds, beside that subject's own figures.
+A view is the deployment's declaration, and its parameters are the requester's. **Declare no view that builds
+`subject` or `subject_path` out of a parameter**: it would let whoever asks name a row.
+
+**What is refused, attack by attack.**
+
+| The attempt | Why it is refused |
+|---|---|
+| A figure beside the name in its cell, `30-50 1,250`, in one span or several | the whole cell is the label, and it is not the name |
+| A figure appended to the name, or run onto it: `House Blend 500g Tin: £1,250`, `30-501` | the same |
+| A label equal to no subject: `1,250` | it is no member of the cited subject |
+| Another subject's name, including one drawn in the next row | the row's own references are about a different subject |
+| A part of a member: `30` or `50` of `30-50`, `2` of `Tin 1/2` | only whole members count |
+| The member under a parent it does not have: `north > 30-50` | the run is not the subject's |
+| A name over a row or column that cites nothing | there is no subject to match |
+| A name over a row or column that cites two subjects | it is not the name of both |
+| The name in a sentence, a heading, a note, a metric's label, or a cell after the first | a name does not go there, so it is a figure |
+| The name on a chart's `axis` | a tick has no references of its own to be checked against, so only a period is a key there |
+| A count of subjects earned by citing views | a view point's subject names a label, and is not counted |
+
+A reference to a calculation (`calc:`) or a forecast (`fcst:`) gives the gate no subject, so a row citing one passes
+only when its label states no number.
+
+**What this does not decide.** It decides that a label is a name, not that the name is a good one. A subject that really
+is called `1250` is shown as `1250`, under a header saying what the column holds.
+
+**Drawing your own table.** A caller that draws its own rows gets the same treatment, and only by saying which series
+each row comes from. It says so in the cells: put the subject's name alone in the row's first cell, and in the cells
+after it `Metric` spans that each cite a point of that subject's series, by `FactId`, or by the reference
+`ViewRegistry.citationOf` mints for a view's point. Name the subject by the last entry of the point's `SubjectPath`, or
+by all of them joined with ` > ` where two rows would otherwise read alike. There is no option to declare a label a
+name. A row whose figures cannot be cited cannot carry a name that holds a number.
+
+**Notes beside a table.** A note is prose, so a name that holds a number is refused in it. `PresentationNarrative`
+therefore writes "a subject whose name holds a number" in a note in place of such a name, whether the number is in
+digits or in words. A caller writing its own notes does the same.
 ## See also
 
 - [facts.md](facts.md) — the fact store, disclosure classes, and the

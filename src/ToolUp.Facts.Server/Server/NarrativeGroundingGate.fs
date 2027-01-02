@@ -63,11 +63,13 @@ open ToolUp.Platform.Compose
 // the deployment's grammar (`isPeriodLabel`: a calendar day, an ISO week, a
 // month, a quarter, a year, or a period the policy declares: a composed
 // gate's are `FactsComposeOptions.PeriodLabels`), or when it
-// names the subject of every Fact its row, column or entry cites. Anything
-// else in a key position — a free number, a currency figure, a label naming
-// a subject the cited Facts are not about — is read as prose, as everywhere
-// else. A key is not an admission: it is recorded nowhere and the
-// certificate seals nothing for it.
+// names the subject of every reference its row, column or entry cites: a
+// Fact's, a published model output's or a view point's, as this gate re-read
+// it, so a name that holds a number is known by what the row cites and never by
+// how it looks. Anything else in a key position — a free number, a currency
+// figure, a label naming a subject the cited references are not about — is read
+// as prose, as everywhere else. A key is not an admission: it is recorded
+// nowhere and the certificate seals nothing for it.
 //
 // **Derived figures.** A figure computed from two Facts — "margin was
 // 12.5%" from revenue and cost — is refused when the model writes it: it is
@@ -733,7 +735,9 @@ module NarrativeGrounding =
     /// Does `label` name `subject` (a readable subject, `hierarchy/member>member`):
     /// the whole subject, or a trailing run of its members, joined as the
     /// subject joins them or spaced (`member > member`) as a drawn table does?
-    /// A label carrying no letter names no subject.
+    /// A label carrying no letter names no subject: in a rendering a member's
+    /// own `/` reads as the joint before one, so `1/2` would be named by `2`.
+    /// A gate that holds the members themselves reads `namesOf` instead.
     let private namesSubject (label: string) (subject: string) : bool =
         let names (l: string) =
             subject = l
@@ -743,6 +747,26 @@ module NarrativeGrounding =
         let l = normalise label
 
         l |> Seq.exists Char.IsLetter && (names l || names (l.Replace(" > ", ">")))
+
+    /// Every label that names the subject at `path` (its members, root
+    /// first), as `normalise` reads a label: each run of whole members ending
+    /// with the last, joined `a>b` or, as a drawn table joins them, `a > b`;
+    /// and, where `hierarchy` is known, the whole readable subject. Never a
+    /// part of a member, so a member that holds a number is its name and a
+    /// number inside one is not.
+    let internal namesOf (hierarchy: string option) (path: string list) : Set<string> =
+        let joined (members: string list) = [ String.concat ">" members; String.concat " > " members ]
+
+        let runs =
+            List.init (List.length path) (fun skipped -> List.skip skipped path)
+            |> List.collect joined
+
+        let whole =
+            match hierarchy with
+            | Some h when not (List.isEmpty path) -> joined path |> List.map (fun p -> h + "/" + p)
+            | _ -> []
+
+        runs @ whole |> List.map normalise |> Set.ofList
 
     let private wordPattern = Regex(@"\p{L}+", RegexOptions.CultureInvariant)
 
@@ -1188,9 +1212,10 @@ module NarrativeGrounding =
     /// a fraction or a decimal is never a whole number (`mentions`).
     ///
     /// A label in a key position (`KeyClaim`) is not a claim at all when it
-    /// is a period (`isPeriodLabel`) or names the subject of every Fact its
-    /// row, column or entry cites; it is then neither refused nor admitted.
-    /// Otherwise it is prose, judged as above.
+    /// is a period (`isPeriodLabel`) or names the subject of every reference
+    /// its row, column or entry cites (`named`: the label, then a reference);
+    /// it is then neither refused nor admitted. Otherwise it is prose, judged
+    /// as above.
     ///
     /// A figure in prose is never admitted by a calculation: a derived
     /// figure is stated as a `Metric` span citing a `calc:` reference, and
@@ -1204,6 +1229,7 @@ module NarrativeGrounding =
         (policy: GroundingPolicy)
         (resolve: string -> GroundingResolution)
         (subjectOf: string -> string option)
+        (named: string -> string -> bool)
         (options: GroundingCheckOptions)
         (document: NarrativeDocument)
         : NarrativeGroundingVerdict * (string * NarrativeCitation) list =
@@ -1377,12 +1403,9 @@ module NarrativeGrounding =
                     | offences -> offences, []
                 | KeyClaim(loc, label, cited) ->
                     // A key passes unrecorded: a period, or the subject of
-                    // every Fact its row, column or entry cites. Anything
-                    // else is prose.
-                    let namesCited =
-                        not (List.isEmpty cited)
-                        && cited
-                           |> List.forall (fun reference -> subjectOf reference |> Option.exists (namesSubject label))
+                    // every reference its row, column or entry cites.
+                    // Anything else is prose.
+                    let namesCited = not (List.isEmpty cited) && cited |> List.forall (named label)
 
                     if isPeriodLabel policy label || namesCited then
                         [], []
@@ -1406,6 +1429,45 @@ module NarrativeGrounding =
             (references @ (admitted |> List.map snd) |> List.distinct |> Grounded), admitted
         | offences -> Ungrounded offences, []
 
+    /// What a certificate seals of a judged document: its admissions, in
+    /// document order, or the offences that refuse it.
+    let internal sealing
+        (judged: NarrativeGroundingVerdict * (string * NarrativeCitation) list)
+        : Result<CertificateAdmission list, GroundingOffence list> =
+        match judged with
+        | Ungrounded offences, _ -> Error offences
+        | Grounded _, admitted ->
+            Ok(
+                admitted
+                |> List.map (fun (location, citation) -> CertificateAdmission.ofCitation location citation)
+            )
+
+    /// `judgeWith` for a gate that re-read its references: `names` holds the
+    /// labels that name the subject of each reference that has one
+    /// (`namesOf`).
+    let internal judgeNaming
+        (policy: GroundingPolicy)
+        (resolve: string -> GroundingResolution)
+        (subjectOf: string -> string option)
+        (names: Map<string, Set<string>>)
+        (options: GroundingCheckOptions)
+        (document: NarrativeDocument)
+        : NarrativeGroundingVerdict * (string * NarrativeCitation) list =
+        let named (label: string) (reference: string) =
+            names.TryFind reference |> Option.exists (Set.contains (normalise label))
+
+        judgeWith policy resolve subjectOf named options document
+
+    /// `judgeWith` for a caller that holds no more than each subject's
+    /// rendering (`namesSubject`).
+    let private judgeRendered
+        (policy: GroundingPolicy)
+        (resolve: string -> GroundingResolution)
+        (subjectOf: string -> string option)
+        : GroundingCheckOptions -> NarrativeDocument -> NarrativeGroundingVerdict * (string * NarrativeCitation) list =
+        judgeWith policy resolve subjectOf (fun label reference ->
+            subjectOf reference |> Option.exists (namesSubject label))
+
     /// The pure check under `options`: given how every reference resolved
     /// and the subject each current Fact reference is about (`subjectOf`;
     /// `None` for a reference with no subject), the verdict over `document`.
@@ -1418,7 +1480,7 @@ module NarrativeGrounding =
         (options: GroundingCheckOptions)
         (document: NarrativeDocument)
         : NarrativeGroundingVerdict =
-        judgeWith policy resolve subjectOf options document |> fst
+        judgeRendered policy resolve subjectOf options document |> fst
 
     /// What a certificate seals beside the Fact chain: every number
     /// `checkWith` admits in `document` without a Fact, with where it sits,
@@ -1431,13 +1493,7 @@ module NarrativeGrounding =
         (options: GroundingCheckOptions)
         (document: NarrativeDocument)
         : Result<CertificateAdmission list, GroundingOffence list> =
-        match judgeWith policy resolve subjectOf options document with
-        | Ungrounded offences, _ -> Error offences
-        | Grounded _, admitted ->
-            Ok(
-                admitted
-                |> List.map (fun (location, citation) -> CertificateAdmission.ofCitation location citation)
-            )
+        judgeRendered policy resolve subjectOf options document |> sealing
 
     /// The pure check: given how every reference resolved, the verdict
     /// over `document`, with no instruction and not at the late stage: a
@@ -1574,7 +1630,7 @@ type FactNarrativeGroundingGate
                             if head.FactId <> id then
                                 return id, GroundingSuperseded(Some head.FactId), None
                             else
-                                return id, currentOf fact.Metric fact.Value, Some(Fact.subjectRendering fact.Subject)
+                                return id, currentOf fact.Metric fact.Value, Some fact.Subject
                         | Some(FactNotDisclosable policyRef) -> return id, GroundingWithheld policyRef, None
                         | None -> return id, GroundingWithheld "unknown-fact", None
                 })
@@ -1753,7 +1809,8 @@ type FactNarrativeGroundingGate
 
     /// How every reference `document` cites (whose kind `options` admits)
     /// resolves in `scope` for `principal` at `surface`, the subject of each
-    /// current Fact and published model output, and the record of each
+    /// current Fact and published model output, the labels that name the
+    /// subject of each of those and of each view figure, and the record of each
     /// authorised calculation, declared or model-backed forecast, view figure
     /// and published model output that holds. References of kinds the narrative
     /// does not declare are skipped before any store is read and refused by
@@ -1827,25 +1884,33 @@ type FactNarrativeGroundingGate
 
             let publishedRecords = recordsOf reread
 
-            // A published model output is about a subject as a Fact is, so a
-            // key naming it is a key.
+            let viewRecords = recordsOf read
+
+            // A published model output is about a subject as a Fact is.
             let subjects =
                 publishedRecords
+                |> Map.fold (fun acc reference (fact: ModelledFact, _) -> Map.add reference fact.Subject acc) subjects
+
+            // A view point's subject names a label and is not among
+            // `subjects`, which the structural count counts.
+            let names =
+                viewRecords
                 |> Map.fold
-                    (fun acc reference (fact: ModelledFact, _) ->
-                        Map.add reference (Fact.subjectRendering fact.Subject) acc)
-                    subjects
+                    (fun acc reference record -> Map.add reference (NarrativeGrounding.namesOf None record.Subject) acc)
+                    (subjects
+                     |> Map.map (fun _ s -> NarrativeGrounding.namesOf (Some s.Hierarchy) s.Path))
 
             let resolve reference =
                 resolutions.TryFind reference |> Option.defaultValue GroundingUnresolved
 
             return
                 resolve,
-                subjects.TryFind,
+                (subjects.TryFind >> Option.map Fact.subjectRendering),
+                names,
                 recordsOf derived,
                 recordsOf fitted,
                 recordsOf scored,
-                recordsOf read,
+                viewRecords,
                 publishedRecords
         }
 
@@ -1939,8 +2004,11 @@ type FactNarrativeGroundingGate
         (options: GroundingCheckOptions)
         =
         async {
-            let! resolve, subjectOf, _, _, _, _, _ = resolving scope principal surface options document
-            return NarrativeGrounding.checkWith policy resolve subjectOf options document
+            let! resolve, subjectOf, names, _, _, _, _, _ = resolving scope principal surface options document
+
+            return
+                NarrativeGrounding.judgeNaming policy resolve subjectOf names options document
+                |> fst
         }
 
     let certificateOf (citedFactIds: string list) (certificate: GroundingCertificate) : NarrativeGroundingCertificate = {
@@ -2466,10 +2534,13 @@ type FactNarrativeGroundingGate
         // caller's record of the verdict, and a disagreement is refused
         // rather than sealed either way.
         member _.CertifyWith(scope, principal, surface, narrativeId, document, options, citations) = async {
-            let! resolve, subjectOf, records, forecastRecords, modelRecords, viewRecords, publishedRecords =
+            let! resolve, subjectOf, names, records, forecastRecords, modelRecords, viewRecords, publishedRecords =
                 resolving scope principal surface options document
 
-            match NarrativeGrounding.admissionsWith policy resolve subjectOf options document with
+            let judged =
+                NarrativeGrounding.judgeNaming policy resolve subjectOf names options document
+
+            match NarrativeGrounding.sealing judged with
             | Error offences ->
                 return
                     Error(

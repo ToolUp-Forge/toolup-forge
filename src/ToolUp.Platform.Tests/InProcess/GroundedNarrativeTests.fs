@@ -79,6 +79,9 @@ open ToolUp.Platform.Audit
 open ToolUp.Platform.Compose
 open ToolUp.Platform.Testing
 
+module Rf = ToolUp.Platform.Tests.InProcess.FactRenderToolTests.RenderFixtures
+module Nv = ToolUp.Platform.Tests.InProcess.NarrativeViewCitationTests
+
 // ── Document builders ─────────────────────────────────────────────
 
 let private para (spans: InlineSpan list) = NarrativeElement.Paragraph spans
@@ -3185,17 +3188,14 @@ let private brandSales: FactTableDefinition = {
 
 let private tradingDay = DateTime(2026, 10, 28, 0, 0, 0, DateTimeKind.Utc)
 
-/// The day's rows for two brands, through the composed table writer, plus
-/// the September revenue fact the scripted model reads with `query_facts`.
-let private withBrandSales (deployment: Deployment) : Deployment =
-    assertOk deployment.Store deployment.TeamId (assertedDraft "revenue" 1250m Surfaceable)
-    |> ignore
-
+/// The day's rows, one per brand with its revenue and its cost, through the
+/// composed table writer.
+let private writeBrandDay (deployment: Deployment) (brands: (string * decimal * decimal) list) : unit =
     let writer = deployment.Services.GetRequiredService<IFactTableWriter>()
 
     let day = period tradingDay (tradingDay.AddDays 1.0) None
 
-    let row (brand: string) (revenue: decimal) (cost: decimal) : FactTableRow = {
+    let row (brand: string, revenue: decimal, cost: decimal) : FactTableRow = {
         Subject = [ brand ]
         Period = day
         Values = Map.ofList [ "revenue", scalar revenue; "cost", scalar cost ]
@@ -3207,15 +3207,24 @@ let private withBrandSales (deployment: Deployment) : Deployment =
         | Error e -> failtestf "open: %s" (FactTableWriteError.describe e)
 
     match
-        writer.WriteRows(deployment.Scope, opened.RunId, [ row "zenith" 900m 400m; row "acme" 1250m 700m ])
+        writer.WriteRows(deployment.Scope, opened.RunId, List.map row brands)
         |> Async.RunSynchronously
     with
     | Ok _ -> ()
     | Error e -> failtestf "write: %s" (FactTableWriteError.describe e)
 
     match writer.Commit(deployment.Scope, opened.RunId) |> Async.RunSynchronously with
-    | Ok _ -> deployment
+    | Ok _ -> ()
     | Error e -> failtestf "commit: %s" (FactTableWriteError.describe e)
+
+/// Two brands' day, plus the September revenue fact the scripted model reads
+/// with `query_facts`.
+let private withBrandSales (deployment: Deployment) : Deployment =
+    assertOk deployment.Store deployment.TeamId (assertedDraft "revenue" 1250m Surfaceable)
+    |> ignore
+
+    writeBrandDay deployment [ "zenith", 900m, 400m; "acme", 1250m, 700m ]
+    deployment
 
 /// The gated fact reader a projection context offers: the fact tier's
 /// per-request API over the run's own request context.
@@ -5720,6 +5729,476 @@ let keyPositionTests =
         }
     ]
 
+// ── K2. A subject's name that holds a number ─────────────────────────
+
+/// One site's revenue on a day of the fixture period: the site's path, the
+/// day (0-based) and the figure.
+type private NamedRow = string list * int * decimal
+
+/// The view world with `rows` in its trade table. The world's own sites, which
+/// are in the north, have no figure left.
+let private namedWorld (rows: NamedRow list) : Nv.ViewWorld =
+    let vw = Nv.viewWorld ()
+    let scope = vw.World.Scope
+    let writer = Option.get vw.World.Deps.Writer
+
+    let opened =
+        match writer.OpenRun(scope, Rf.trade.Id) |> Async.RunSynchronously with
+        | Ok r -> r
+        | Error e -> failtestf "open: %s" (FactTableWriteError.describe e)
+
+    let row (path: string list, day: int, revenue: decimal) : FactTableRow =
+        let from = Rf.day1.AddDays(float day)
+
+        {
+            Subject = path
+            Period = period from (from.AddDays 1.0) None
+            Values = Map.ofList [ "revenue", scalar revenue ]
+        }
+
+    match
+        writer.WriteRows(scope, opened.RunId, rows |> List.map row)
+        |> Async.RunSynchronously
+    with
+    | Ok _ -> ()
+    | Error e -> failtestf "write: %s" (FactTableWriteError.describe e)
+
+    match writer.Commit(scope, opened.RunId) |> Async.RunSynchronously with
+    | Ok _ -> vw
+    | Error e -> failtestf "commit: %s" (FactTableWriteError.describe e)
+
+/// Every one of `sites`, in the south, with a figure on each of the period's
+/// three days: 101, 102, 103 for the first, 111, 112, 113 for the second.
+let private everyDay (sites: string list) : NamedRow list =
+    sites
+    |> List.mapi (fun i site -> [ for day in 0..2 -> [ "south"; site ], day, decimal (101 + 10 * i + day) ])
+    |> List.concat
+
+let private namedRequest (kind: PresentationKind) (view: string option) : PresentationRequest = {
+    Rf.trendRequest with
+        Kind = kind
+        Title = Some "Revenue by site"
+        SubjectPrefix = [ "south" ]
+        View =
+            view
+            |> Option.map (fun id -> {
+                ViewId = id
+                Arguments = Map [ "min", FactViewArgument.Integer 0 ]
+            })
+}
+
+/// The series `request` reads, each through the gated read of the world's
+/// reader.
+let private namedSeries (vw: Nv.ViewWorld) (request: PresentationRequest) : FactSeries list =
+    PresentationRequest.toQueries FactBrowseApi.MaxSeriesPoints request
+    |> List.map (fun q ->
+        match
+            FactBrowseHandler.querySeries vw.World.Deps vw.World.Scope "reader" q
+            |> Async.RunSynchronously
+        with
+        | Ok s -> s
+        | Error e -> failtestf "the series: %s" e)
+
+let private namedDraw (vw: Nv.ViewWorld) (request: PresentationRequest) : NarrativeElement list =
+    match PresentationNarrative.drawCiting ViewRegistry.citationOf request (namedSeries vw request) with
+    | Ok elements -> elements
+    | Error why -> failtestf "the request must draw: %s" why
+
+let private namedGate (vw: Nv.ViewWorld) : INarrativeGroundingGate =
+    Nv.gateOf vw [ ViewRegistry.citations vw.Views vw.World.Deps ]
+
+let private namedVerdict (vw: Nv.ViewWorld) (elements: NarrativeElement list) : NarrativeGroundingVerdict =
+    (namedGate vw).Check(vw.World.Scope, "reader", FactNarrativePublication, docOf elements)
+    |> Async.RunSynchronously
+
+/// Passes the fact-tier gate; a refusal fails naming each offence.
+let private namedPass (why: string) (vw: Nv.ViewWorld) (elements: NarrativeElement list) =
+    match namedVerdict vw elements with
+    | Grounded _ -> ()
+    | Ungrounded offences ->
+        failtestf "%s: refused %s" why (offences |> List.map GroundingOffence.describe |> String.concat "; ")
+
+/// Refused, as an unreferenced number and nothing else, at `location`.
+let private namedRefusal (why: string) (vw: Nv.ViewWorld) (location: string) (elements: NarrativeElement list) =
+    let offences = offencesOf (namedVerdict vw elements)
+
+    Expect.equal
+        (offences |> List.map _.Reason |> List.distinct)
+        [ UnreferencedNumber ]
+        $"{why}: an unreferenced number"
+
+    Expect.isTrue (offences |> List.exists _.Location.Contains(location)) $"{why}: refused at {location}"
+
+/// The cell citing `site`'s revenue on `day`: by its fact, or with `view` by
+/// the reference the view mints for the same point.
+let private namedCell (vw: Nv.ViewWorld) (view: string option) (site: string) (day: int) : InlineSpan list =
+    let series = namedSeries vw (namedRequest PresentationKind.Table view) |> List.head
+
+    let point =
+        series.Points
+        |> List.find (fun p -> List.last p.SubjectPath = site && p.PeriodFrom = Rf.day1.AddDays(float day))
+
+    let reference =
+        match (namedRequest PresentationKind.Table view).View with
+        | None -> point.FactId
+        | Some source ->
+            match ViewRegistry.citationOf series source point with
+            | Ok reference -> reference
+            | Error why -> failtestf "the point must be citable: %s" why
+
+    [ metric "" (Option.get point.Rendering) (Some reference) ]
+
+/// The facts of `site`'s revenue on `day`, as the table's read names them.
+let private factIdsOn (vw: Nv.ViewWorld) (site: string) (day: int) : string list =
+    namedCell vw None site day
+    |> List.choose (function
+        | InlineSpan.Metric(_, _, reference) -> reference
+        | _ -> None)
+
+let private rowLabelsOf (elements: NarrativeElement list) : string list =
+    tablesIn elements
+    |> List.collect snd
+    |> List.map (function
+        | [ InlineSpan.Text label ] :: _ -> label
+        | other -> failtestf "unexpected row %A" other)
+
+/// The two readings a figure may come from: the table, and a view over it.
+let private readings = [ "the table", None; "a view", Some "trade_revenue" ]
+
+/// Names that hold a number: a band with no letter, a weight, a part after a
+/// slash, a code and a name written with a number word.
+let private numberedNames = [
+    "30-50"
+    "House Blend 500g Tin"
+    "Tin 1/2"
+    "Box 1/5 kg"
+    "4011"
+    "Twelve Oaks"
+]
+
+/// Each way of stating a figure in a key position: what it tries, where it is
+/// refused, and the document, given the cell citing a site's figure on a day.
+let private figuresAsNames: (string * string * ((string -> int -> InlineSpan list) -> NarrativeElement list)) list =
+    let labelled (label: InlineSpan list) (site: string) (cell: string -> int -> InlineSpan list) = [
+        keyTable "Site" [ label, cell site 2 ]
+    ]
+
+    let atLabel = "row 1 › column 1"
+
+    [
+        "a figure beside the name in its cell", atLabel, labelled [ text "30-50 1,250" ] "30-50"
+        "the figure in a span of its own", atLabel, labelled [ text "30-50"; text " 1,250" ] "30-50"
+        "the figure emphasised", atLabel, labelled [ text "30-50 "; InlineSpan.Strong "£40" ] "30-50"
+        "a figure run onto the name", atLabel, labelled [ text "30-501" ] "30-50"
+        "a name with a figure appended",
+        atLabel,
+        labelled [ text "House Blend 500g Tin: £1,250" ] "House Blend 500g Tin"
+        "a label that is no subject", atLabel, labelled [ text "1,250" ] "30-50"
+        "another subject's name", atLabel, labelled [ text "4011" ] "30-50"
+        "the lower part of a band", atLabel, labelled [ text "30" ] "30-50"
+        "the upper part of a band", atLabel, labelled [ text "50" ] "30-50"
+        "the part of a member after a slash", atLabel, labelled [ text "2" ] "Tin 1/2"
+        "a part with a letter after a slash", atLabel, labelled [ text "5 kg" ] "Box 1/5 kg"
+        "a parent the subject does not have", atLabel, labelled [ text "north > 30-50" ] "30-50"
+        "a row that cites nothing", atLabel, (fun _ -> [ keyTable "Site" [ [ text "30-50" ], [ text "n/a" ] ] ])
+        "a row that cites two subjects",
+        atLabel,
+        (fun cell -> [ keyTable "Site" [ [ text "30-50" ], cell "30-50" 2 @ cell "4011" 2 ] ])
+        "the name of the row before",
+        "row 2 › column 1",
+        (fun cell -> [
+            keyTable "Site" [ [ text "30-50" ], cell "30-50" 2; [ text "30-50" ], cell "4011" 2 ]
+        ])
+        "a header over two subjects",
+        "header 2",
+        (fun cell -> [
+            NarrativeElement.Table(
+                [ "day", TableAlignment.Left; "30-50", TableAlignment.Right ],
+                [
+                    [ [ text "2026-10-02" ]; cell "30-50" 1 ]
+                    [ [ text "2026-10-03" ]; cell "4011" 2 ]
+                ]
+            )
+        ])
+        "a grid's key naming another subject",
+        "entry 1",
+        (fun cell -> [ NarrativeElement.KeyValueGrid [ "30-50", cell "4011" 2 ] ])
+    ]
+
+/// Each place the name `30-50` is not a name: what it is, where it is refused,
+/// and the document, given the cell citing that band's figure.
+let private namesElsewhere: (string * string * (InlineSpan list -> NarrativeElement list)) list =
+    let table cell =
+        keyTable "Site" [ [ text "30-50" ], cell ]
+
+    [
+        "in a sentence", "span 1", (fun cell -> [ para [ text "30-50 led." ]; table cell ])
+        "in a note after its table", "element 2", (fun cell -> [ table cell; para [ text "Not shown: 30-50." ] ])
+        "in a heading over its table",
+        "element 1",
+        (fun cell -> [ NarrativeElement.Heading(3, [ text "30-50" ]); table cell ])
+        "as a metric's label",
+        "span 1",
+        (fun cell -> [
+            para (
+                cell
+                |> List.map (function
+                    | InlineSpan.Metric(_, value, reference) -> metric "30-50" value reference
+                    | other -> other)
+            )
+        ])
+        "in a cell after the first",
+        "row 1 › column 3",
+        (fun cell -> [
+            NarrativeElement.Table(
+                [
+                    "Site", TableAlignment.Left
+                    "Revenue", TableAlignment.Right
+                    "Note", TableAlignment.Left
+                ],
+                [ [ [ text "30-50" ]; cell; [ text "30-50" ] ] ]
+            )
+        ])
+        "on a chart's axis",
+        "tick 1",
+        (fun cell -> [
+            NarrativeElement.Component(
+                "line-chart",
+                Map.ofList [
+                    "factRefs",
+                    cell
+                    |> List.choose (function
+                        | InlineSpan.Metric(_, _, reference) -> reference
+                        | _ -> None)
+                    |> String.concat ","
+                    "axis", "30-50"
+                ]
+            )
+        ])
+    ]
+
+let numberedNameTests =
+    testList "K2 — a subject's name is read as a name, even when it holds a number" [
+
+        test "a requested table whose subjects' names hold numbers is drawn, by its table and through a view" {
+            let vw = namedWorld (everyDay numberedNames)
+
+            for reading, view in readings do
+                for kind in
+                    [
+                        PresentationKind.Table
+                        PresentationKind.Breakdown
+                        PresentationKind.Comparison
+                        PresentationKind.Trend
+                    ] do
+                    let elements = namedDraw vw (namedRequest kind view)
+                    namedPass $"{kind} over {reading}" vw elements
+
+                    if kind = PresentationKind.Table then
+                        Expect.equal
+                            (rowLabelsOf elements |> List.sort)
+                            (List.sort numberedNames)
+                            "each row carries its subject's name"
+        }
+
+        test "a band two parents share is drawn by its readable path" {
+            let vw =
+                namedWorld [
+                    [ "south"; "30-50" ], 2, 101M
+                    [ "west"; "30-50" ], 2, 102M
+                    [ "west"; "4011" ], 2, 103M
+                ]
+
+            for reading, view in readings do
+                let elements =
+                    namedDraw vw {
+                        namedRequest PresentationKind.Table view with
+                            SubjectPrefix = []
+                    }
+
+                Expect.equal
+                    (rowLabelsOf elements |> List.sort)
+                    [ "4011"; "south > 30-50"; "west > 30-50" ]
+                    "the shared band by its path"
+
+                namedPass $"the table over {reading}" vw elements
+        }
+        test "a requested projection whose subject is a band is published by the run" {
+            let definition =
+                summaryRun
+                |> GroundedNarrativeDefinition.withRequestBuilder "table" (fun context request ->
+                    PresentationNarrative.project (readThrough context) request.Json)
+
+            let deployment =
+                deployFor definition (fun id rendering ->
+                    answerWith [ citing id rendering ] [ request "table" [ "revenue" ] ])
+
+            writeBrandDay deployment [ "30-50", 900m, 400m; "50 and over", 1250m, 700m ]
+            let document, _ = publishedDocument (run deployment)
+            let row = lastRow deployment
+
+            Expect.equal (row.GetProperty("ProjectionRefusals").GetArrayLength()) 0 "nothing refused"
+            Expect.equal (rowLabelsOf (summaryElements document)) [ "30-50"; "50 and over" ] "each band is a row"
+        }
+
+        test "a table a caller draws passes when each row cites points of the subject it names" {
+            let vw = namedWorld (everyDay numberedNames)
+
+            for reading, view in readings do
+                for name in numberedNames do
+                    namedPass $"{name} over {reading}" vw [
+                        keyTable "Site" [ [ text name ], namedCell vw view name 2 ]
+                    ]
+
+                    namedPass $"{name}'s path over {reading}" vw [
+                        keyTable "Site" [ [ text $"south > {name}" ], namedCell vw view name 2 ]
+                    ]
+
+                    namedPass $"{name} as a grid's key over {reading}" vw [
+                        NarrativeElement.KeyValueGrid [ name, namedCell vw view name 2 ]
+                    ]
+        }
+
+        test "a note beside a table states no number, and the table is published" {
+            // The first day of every numbered name is missing and its last is
+            // denied, so each kind leaves a note about it.
+            let rows = [
+                for site in "Riverside" :: numberedNames do
+                    yield [ "south"; site ], 1, 101M
+                    yield [ "south"; site ], 2, 102M
+
+                    if site = "Riverside" then
+                        yield [ "south"; site ], 0, 100M
+            ]
+
+            let vw = namedWorld rows
+
+            let trend = namedDraw vw (namedRequest PresentationKind.Trend None)
+            namedPass "a trend with a day no fact covers" vw trend
+
+            Expect.equal
+                (trend |> List.choose paragraphText |> List.filter _.StartsWith("Not shown"))
+                [
+                    "Not shown on some days: a subject whose name holds a number, revenue, no fact."
+                ]
+                "one note for them all, which names none"
+
+            let denied = factIdsOn vw "30-50" 2 @ factIdsOn vw "Riverside" 2
+            vw.World.Gate.Deny denied
+
+            for kind in
+                [
+                    PresentationKind.Table
+                    PresentationKind.Breakdown
+                    PresentationKind.Comparison
+                    PresentationKind.Trend
+                ] do
+                let elements = namedDraw vw (namedRequest kind None)
+                namedPass $"{kind} with a point withheld" vw elements
+
+                let notes =
+                    elements |> List.choose paragraphText |> List.filter _.StartsWith("Not shown")
+
+                Expect.isTrue
+                    (notes
+                     |> List.exists (fun n -> n.Contains "a subject whose name holds a number" && n.Contains "withheld"))
+                    $"{kind}: the withheld point is noted"
+
+                Expect.isTrue
+                    (notes |> List.exists (fun n -> n.Contains "Riverside" && n.Contains "withheld"))
+                    $"{kind}: a name that holds no number is still named"
+        }
+
+        test "a trend leaves out the column of a subject it draws nothing of, and notes it" {
+            let vw = namedWorld (everyDay [ "Riverside"; "30-50" ])
+            vw.World.Gate.Deny(List.collect (factIdsOn vw "30-50") [ 0; 1; 2 ])
+            let elements = namedDraw vw (namedRequest PresentationKind.Trend None)
+
+            Expect.equal
+                (tablesIn elements |> List.collect fst |> List.map fst)
+                [ "day"; "Riverside" ]
+                "no column with nothing in it"
+
+            Expect.contains
+                (elements |> List.choose paragraphText)
+                "Not shown: a subject whose name holds a number, revenue, withheld from you by the disclosure gate."
+                "and its note says why"
+
+            namedPass "the trend" vw elements
+        }
+
+        testList "a figure put where a name goes is refused, whatever the row cites" [
+            for why, where, elementsOf in figuresAsNames do
+                test why {
+                    let vw = namedWorld (everyDay numberedNames)
+
+                    for reading, view in readings do
+                        namedRefusal $"{why}, over {reading}" vw where (elementsOf (namedCell vw view))
+                }
+        ]
+
+        testList "a name that holds a number is a figure everywhere a name does not go" [
+            for why, where, elementsOf in namesElsewhere do
+                test why {
+                    let vw = namedWorld (everyDay numberedNames)
+
+                    for reading, view in readings do
+                        namedRefusal $"{why}, over {reading}" vw where (elementsOf (namedCell vw view "30-50" 2))
+                }
+        ]
+        test "a view point's subject is a name, never one more subject to count" {
+            let vw = namedWorld (everyDay numberedNames)
+
+            let elements = [
+                para (
+                    text "Across 2 sites: " :: namedCell vw (Some "trade_revenue") "30-50" 2
+                    @ namedCell vw (Some "trade_revenue") "4011" 2
+                )
+            ]
+
+            let verdict =
+                match namedGate vw with
+                | :? IInstructedNarrativeGroundingGate as gate ->
+                    gate.CheckWith(vw.World.Scope, "reader", FactNarrativePublication, docOf elements, lateStage None)
+                    |> Async.RunSynchronously
+                | _ -> failtest "the fact-tier gate takes options"
+
+            Expect.equal (reasonsOf verdict) [ UnreferencedNumber ] "the count is stated by nobody"
+        }
+
+        test "the words a note reads as numbers are the ones the gate does" {
+            let vw = namedWorld (everyDay [ "Riverside" ])
+            let request = namedRequest PresentationKind.Table None
+
+            for word in NarrativeGrounding.englishNumberWords do
+                let withheld =
+                    namedSeries vw request
+                    |> List.map (fun s -> {
+                        s with
+                            Points =
+                                s.Points
+                                |> List.map (fun p -> {
+                                    p with
+                                        SubjectPath = [ "south"; $"The {word} house" ]
+                                        Value = None
+                                        Rendering = None
+                                        Withheld = true
+                                })
+                    })
+
+                match PresentationNarrative.draw request withheld with
+                | Error why -> failtestf "the table must draw: %s" why
+                | Ok elements ->
+                    let notes = elements |> List.choose paragraphText
+                    Expect.isNonEmpty notes $"'{word}': the withheld point is noted"
+
+                    Expect.isFalse
+                        (notes
+                         |> List.exists (NarrativeGrounding.statesNumber NarrativeGrounding.defaultPolicy))
+                        $"'{word}': in a note that states no number"
+        }
+    ]
+
 // ─── A host's own period labels ──────────────────────────────────────
 
 /// `FY26 P05`: a two-digit fiscal year and a zero-padded period of thirteen.
@@ -6407,6 +6886,7 @@ let tests =
         unwrittenAuditTests
         admissionTests
         keyPositionTests
+        numberedNameTests
         periodLabelTests
         referenceKindTests
     ]
